@@ -1054,12 +1054,12 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
         self.plotter_3.clear()
         
         # Original Structure
-        obj1 = draw_mol(coords1, types, self.cpk_colors, self.cov_radii, self.default_radius, is_gpaw=data_.is_gpaw)
+        obj1 = draw_mol(coords1, types, self.cpk_colors, self.cov_radii, self.default_radius, is_gpaw=data_[0].is_gpaw)
         for mesh, args in obj1:
             self.plotter_3.add_mesh(mesh, opacity=0.5, **args) # Leicht transparent
 
         # Rotated Structure 2
-        obj2 = draw_mol(aligned_coords2, types, self.cpk_colors, self.cov_radii, self.default_radius, is_gpaw=data_.is_gpaw)
+        obj2 = draw_mol(aligned_coords2, types, self.cpk_colors, self.cov_radii, self.default_radius, is_gpaw=data_[1].is_gpaw)
         for mesh, args in obj2:
             # copy **args and add "yellow"
             highlight_args = {**args, "color": "yellow"} 
@@ -1188,12 +1188,12 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
         self.plotter_3.clear()
         
         # (Original = Ref)
-        obj1 = draw_mol(coords1_rigid, types_ref, self.cpk_colors, self.cov_radii, self.default_radius, is_gpaw=data_.is_gpaw)
+        obj1 = draw_mol(coords1_rigid, types_ref, self.cpk_colors, self.cov_radii, self.default_radius, is_gpaw=data_[0].is_gpaw)
         for mesh, args in obj1:
             self.plotter_3.add_mesh(mesh, opacity=0.5, **args) # Leicht transparent
 
         # (Aligned = TARGET)
-        obj2 = draw_mol(aligned_coords2, types_target, self.cpk_colors, self.cov_radii, self.default_radius, is_gpaw=data_.is_gpaw)
+        obj2 = draw_mol(aligned_coords2, types_target, self.cpk_colors, self.cov_radii, self.default_radius, is_gpaw=data_[1].is_gpaw)
         for mesh, args in obj2:
             # creates copy and highlights in yellow
             highlight_args = {**args, "color": "yellow"} 

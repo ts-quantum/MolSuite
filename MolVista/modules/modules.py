@@ -2,6 +2,7 @@ import pyvista as pv
 pv.global_theme.allow_empty_mesh = True
 import numpy as np, os
 from PySide6.QtCore import QThread, Signal
+from PySide6.QtGui import QColor
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures import as_completed
 
@@ -15,6 +16,7 @@ import os
 def get_radius_by_group(atomic_number):
     # Definition of Atom Radii
     groups = {
+        (-3,0): 0.13, #Gh, Da, X, Bq
         (1, 1): 0.2,    # Hydrogen
         (2, 2): 0.2,    # Helium
         (3, 10): 0.35,   # 2. Period (Li to Ne)
@@ -29,7 +31,7 @@ def get_radius_by_group(atomic_number):
             return radius
     return 0.3  # Default value
 
-def draw_mol(atom_points, atom_types, cpk_colors, cov_radii, default_radius, highlight_ids=[]):
+def draw_mol(atom_points, atom_types, cpk_colors, cov_radii, default_radius, highlight_ids=[], is_gpaw=False):
     visual_objects = []
     atoms_poly = pv.PolyData(atom_points)
     
@@ -49,7 +51,7 @@ def draw_mol(atom_points, atom_types, cpk_colors, cov_radii, default_radius, hig
         if np.any(mask_normal):
             sub_atoms = atoms_poly.extract_points(mask_normal)
             glyphs = sub_atoms.glyph(geom=sphere_source, scale=False, orient=False)
-            color = cpk_colors.get(at_type, "#FFFFFF")
+            color = cpk_colors.get(at_type, "#F9BBBB")
             visual_objects.append((glyphs, {"color": color, "specular": 0.5}))
 
         # B) Masked Atoms (Highlight)
@@ -69,7 +71,8 @@ def draw_mol(atom_points, atom_types, cpk_colors, cov_radii, default_radius, hig
             type_j = int(atom_types[j])
             rad_j = cov_radii.get(type_j, default_radius) 
             dist = np.linalg.norm(atom_points[i] - atom_points[j])
-            bd_threshold = rad_i + rad_j + 0.6
+            corr = 0 if is_gpaw else 0.6
+            bd_threshold = rad_i + rad_j + corr 
             if 0.6 < dist < bd_threshold:
                 # only indices of linked points are saved
                 lines.append([2, i, j]) # 2: line conects two points      
@@ -333,18 +336,19 @@ def create_smooth_transition(p0, p1, t0, t1, mapping_pair, rmsd, coords1_rigid,
 
 ###### EXPORT #########
 def export_pov_header(length, filename="test.inc", object_name="name"):
-
+    base_name=os.path.splitext(os.path.basename(filename))[0]
     with open(filename, 'w') as f:
         f.write(f"""\
 // created with MolVista (C) 2026 by Dr. Tobias Schulz
 // IRC Trajectory as Array of Molecules
-// #include "{object_name}.inc" into povray
+// #include "{base_name}.inc" into povray
 // ---- use "object{{{object_name}[i]}}" in code
 //declare molecule object array
 #declare {object_name} = array[{length+1}];
 //
 // ---- Atom and Bond Section
 //transparency
+#declare atom_rad_special = 0.05;
 #declare trans_bd = 0;
 #declare trans_atom = 0;
 //atom radius
@@ -369,20 +373,39 @@ def export_pov_header(length, filename="test.inc", object_name="name"):
         """) 
 
 def export_pov_mol(points, atom_types,cov_radii=None, default_radius=None, 
-                   
-                   cpk_colors=None,filename="test.inc", object_name="name", idx=0):
+                   cpk_colors=None,filename="test.inc", object_name="name", idx=0, is_gpaw=False):
     #AtomsGroup
     with open(filename, 'a') as f:
         f.write(f"//Begin of Section {idx}  \n")
         f.write(f"#declare AtomsGroup_{idx} = union {{\n")
         for i, pos in enumerate(points):
             val = int(atom_types[i])
-            # get colors from Color Dictionary
-            color_name = cpk_colors.get(val, "magenta")
-            # Conversion of Names to RGB for POV-Ray 
-            rgb = {"white": "<1,1,1>", "gray": "<.3,.3,.3>", "blue": "<0,0,1>", 
-                "red": "<1,0,0>", "orange": "<1, 0.55, 0>", "yellow": "<1,1,0>", 
-                "brown": "<1,0.65,0>", "darkred": "<0.5,0,0>", "green": "<0, 0.82,0>"}.get(color_name, "<1,0,1>")
+            # Fetch the raw color entry from your global cpk_colors dictionary
+            raw_color = cpk_colors[val]
+            
+            # --- FIX: DETECT AND RE-ORDER 8-DIGIT HEX STRINGS (RGBA -> ARGB) ---
+            if isinstance(raw_color, str) and raw_color.startswith("#"):
+                clean_hex = raw_color.lstrip('#')
+                if len(clean_hex) == 8:
+                    # Slices out RRGGBB from the front and AA from the back, 
+                    # then rearranges it to Qt's expected #AARRGGBB format
+                    rgba_to_argb = "#" + clean_hex[6:8] + clean_hex[0:6]
+                    q_color = QColor(rgba_to_argb)
+                else:
+                    q_color = QColor(raw_color)
+            else:
+                # Standard X11 string names ("white", "darkgreen") are processed normally
+                q_color = QColor(raw_color)
+            
+            if q_color.isValid():
+                # Extract normalized float RGB values directly from the Qt Engine (0.0 to 1.0)
+                r = q_color.redF()
+                g = q_color.greenF()
+                b = q_color.blueF()
+                rgb_str = f"<{r:.4f}, {g:.4f}, {b:.4f}>"
+            else:
+                # Emergency fallback to magenta if an entry is completely unparsable
+                rgb_str = "<1.0000, 0.0000, 1.0000>"
 
             atomic_num = int(atom_types[i])
             match atomic_num:
@@ -396,7 +419,7 @@ def export_pov_mol(points, atom_types,cov_radii=None, default_radius=None,
                     rad_var = "atom_rad_def"
 
             f.write(f"  sphere {{ <{pos[0]:.4f}, {pos[1]:.4f}, {pos[2]:.4f}>, {rad_var}\n")
-            f.write(f"    pigment {{ color rgb {rgb} filter trans_atom }}\n")
+            f.write(f"    pigment {{ color rgb {rgb_str} filter trans_atom }}\n")
             f.write("    finish { AtomFinish }\n")
             f.write("  }\n")
         f.write("}\n")
@@ -409,8 +432,9 @@ def export_pov_mol(points, atom_types,cov_radii=None, default_radius=None,
             for j in range(i + 1, len(points)):
                 type_j = int(atom_types[j])
                 rad_j = cov_radii.get(type_j, default_radius) 
-                bd_threshold = rad_i + rad_j + 0.6
                 dist = np.linalg.norm(points[i] - points[j])
+                corr = 0 if is_gpaw else 0.6
+                bd_threshold = rad_i + rad_j + corr
                 # Threshold for Bonds in Angstrom
                 if 0.6 < dist < bd_threshold:
                     p1 = points[i]
@@ -541,13 +565,13 @@ def create_split_nw(xyz_path):
 ##### a given IRC Trajectory along with a "run_{os.path.splitext(xyz_filename)[0]}_batch.sh" script
 ### Edit method, basis set, etc. here
 charge = ''	# e.g. '0'	
-mult = '' # e.g. '1'		
+mult = '' # e.g. 'mult 1' for dft or 'singlet' for scf			
 basis = '' # e.g. '6-31G'
 method_type = '' # or 'scf' or 'dft'
 dft_method = '' # e.g. 'xc b3lyp'
 method_details =f\"\"\"
  {{dft_method}}
- mult {{mult}}   
+ {{mult}}   
 \"\"\"
 ### directories will be created by the "run_{os.path.splitext(xyz_filename)[0]}_batch.sh" script
 work_dir = 'calc'
@@ -742,7 +766,7 @@ if __name__ == "__main__":
     return script_name
 
 #### draw for blender export:
-def draw_mol_bld(atom_points, atom_types, cpk_colors=None, cov_radii=None, default_radius=None):
+def draw_mol_bld(atom_points, atom_types, cpk_colors=None, cov_radii=None, default_radius=None, is_gpaw=False):
     all_parts = []
     # create PolyData-Object from all points
     atoms_poly = pv.PolyData(atom_points)
@@ -777,7 +801,8 @@ def draw_mol_bld(atom_points, atom_types, cpk_colors=None, cov_radii=None, defau
             type_j = int(atom_types[j])
             rad_j = cov_radii.get(type_j, default_radius) 
             dist = np.linalg.norm(atom_points[i] - atom_points[j])
-            bd_threshold = rad_i + rad_j + 0.6
+            corr = 0 if is_gpaw else 0.6
+            bd_threshold = rad_i + rad_j + corr
             if 0.6 < dist < bd_threshold:
                 # only indices of linked points are saved
                 lines.append([2, i, j]) # 2: line conects two points      
@@ -803,7 +828,7 @@ class ExportWorker(QThread):
     progress = Signal(int)  # Signal for progressbar (0-100)   
     finished = Signal(bool, str, str) # Signal, after completion
 
-    def __init__(self, tasks, folder, base_name, obj_prefix, script_name):
+    def __init__(self, tasks, folder, base_name, obj_prefix, script_name, is_gpaw):
         super().__init__()
         self.tasks = tasks
         self.folder = folder
@@ -812,6 +837,7 @@ class ExportWorker(QThread):
         self.script_name = script_name
         self._is_running = True
         self.executor = None
+        self.is_gpaw = is_gpaw
  
     def stop(self):
         self._is_running = False
@@ -830,6 +856,14 @@ class ExportWorker(QThread):
             futures = [self.executor.submit(export_single_frame, t) for t in self.tasks]
             for _ in as_completed(futures):
                 if not self._is_running:
+                    # 1. HARD SHUTDOWN WITH WAIT=TRUE:
+                    # We force the executor to wait until the currently active frames 
+                    # are completely written and their pl.close() handles are finished.
+                    # cancel_futures=True prevents any NEW frames from starting.
+                    self.executor.shutdown(wait=True, cancel_futures=True)
+                    
+                    # 2. NOW all file locks are released, and it is 100% safe to 
+                    # let the GUI delete the folder without any VTK console errors!
                     self.finished.emit(False, self.folder, self.script_name)
                     return
                 
@@ -839,10 +873,10 @@ class ExportWorker(QThread):
         self.finished.emit(True, self.folder, self.script_name)
 
 def export_single_frame(args):
-    i, atom_points, atom_types, cpk, radii, def_rad, folder, base_name, obj_prefix = args
+    i, atom_points, atom_types, cpk, radii, def_rad, folder, base_name, obj_prefix, is_gpaw = args
     
     # create geometry mesh
-    mesh = draw_mol_bld(atom_points, atom_types, cpk, radii, def_rad)
+    mesh = draw_mol_bld(atom_points, atom_types, cpk, radii, def_rad, is_gpaw)
     
     # export (needs plotter)
     pl = pv.Plotter(off_screen=True)
@@ -971,9 +1005,9 @@ print(f"Sync complete. Master-Dummies preserved. {{len(files)}} frames processed
 
 #### Export Class for Blender (One):
 class OneFileExportWorker(QThread): # One File
-    finished = Signal(bool, str, str) # Variables: Success, Path
+    export_finished = Signal(bool, str, str) # Variables: Success, script_name
 
-    def __init__(self, data, path, obj_prefix, script_name, cpk, radii, def_rad):
+    def __init__(self, data, path, obj_prefix, script_name, cpk, radii, def_rad, is_gpaw):
         super().__init__()
         self.data = data
         self.path = path
@@ -982,6 +1016,11 @@ class OneFileExportWorker(QThread): # One File
         self.cpk = cpk
         self.radii = radii
         self.def_rad = def_rad
+        self.is_gpaw = is_gpaw
+        self._abort = False
+
+    def stop(self):
+        self._abort = True
 
     def run(self):
         try:
@@ -989,22 +1028,29 @@ class OneFileExportWorker(QThread): # One File
             length = len(self.data.atom_points)
             
             for i in range(length):
+                # === THE LIFESAVING LOOP CHECK ===
+                # We check both our custom abort flag AND the native Qt interruption trigger.
+                # If either is active, we stop immediately!
+                if self._abort or self.isInterruptionRequested():
+                    # Clean up the graphics context before leaving to prevent VTK memory deadlocks
+                    pl.close()
+                    self.export_finished.emit(False, self.path, "canceled")
+                    return  # Stop the thread execution right here without emitting 'finished'
+                
                 pts = np.array(self.data.atom_points[i])
                 types = self.data.atom_types[i]
                 # generate mesh
-                mesh = draw_mol_bld(pts, types, self.cpk, self.radii, self.def_rad)
+                mesh = draw_mol_bld(pts, types, self.cpk, self.radii, self.def_rad, is_gpaw=self.is_gpaw)
                 # Generate a unique name for the Blender script
                 pl.add_mesh(mesh, name=f"{self.obj_prefix}_{i:03d}", scalars="RGB", rgb=True)
             
             pl.export_gltf(self.path)
             pl.close()
-            self.finished.emit(True, self.path, self.script_name)
+            self.export_finished.emit(True, self.path, f'{self.script_name}')
         except Exception as e:
-            self.finished.emit(False, "", self.script_name)
+            self.export_finished.emit(False, self.path, str(e))
 
-def generate_blender_script_one(path, script_name):
-    folder = os.path.dirname(path)
-    script_path = os.path.join(folder, script_name)
+def generate_blender_script_one(script_name):
 
     blender_script = f"""# created with MolVista by (C) 2026 Dr. Tobias Schulz
 # ==============================================================================
@@ -1091,6 +1137,6 @@ if all_meshes:
     bpy.context.scene.frame_set(1)
     print(f"One-File Sync complete: {{len(all_meshes)}} Frames ready. Dummies hidden.")
 """
-    with open(script_path, "w") as f:
+    with open(script_name, "w") as f:
         f.write(blender_script)
 

@@ -1,6 +1,8 @@
 import sys, platform
+from pathlib import Path
 import os, re, io
 import pyvista as pv
+import shutil
 if platform.system() == "Darwin":
     os.environ["QT_API"] = "pyside6"
     import warnings
@@ -91,11 +93,12 @@ SYMBOL_TO_Z = {
         }
 Z_TO_SYMBOL = {v: k for k, v in SYMBOL_TO_Z.items()}
 class MoleculeData:
-    def __init__(self, *, name=None, atom_points=None, atom_types=None, energies=None):
+    def __init__(self, *, name=None, atom_points=None, atom_types=None, energies=None, is_gpaw=False):
         self.name = name
         self.atom_points = atom_points # set of coordinates per frame
         self.atom_types = atom_types # set of types per frame
         self.energies = energies or [] # energy per frame
+        self.is_gpaw = is_gpaw
 
     @classmethod
     def from_xyz(cls, filepath):
@@ -138,10 +141,22 @@ class MoleculeData:
                 atom_types.append(np.array(types))
                 atom_points.append(np.array(coords))
                 cursor += num_atoms + 2
+
+                np_types = np.array(types)
+                c_count = np.sum(np_types == 6)
+                h_count = np.sum(np_types == 1)
+                org_frac = (c_count + h_count) / num_atoms
+                has_heavy_metal = np.any(np_types > 20)
+                
+                if org_frac < 0.2 and (num_atoms >= 32 or has_heavy_metal):
+                    is_gpaw = True
+                else:
+                    is_gpaw = False
+
             except (ValueError, IndexError):
                 break
 
-        return cls(name=base, atom_types=atom_types, atom_points=atom_points, energies=energies)
+        return cls(name=base, atom_types=atom_types, atom_points=atom_points, energies=energies, is_gpaw=is_gpaw)
 
 class MplCanvas(FigureCanvas):
     def __init__(self, parent=None, width=5, height=4, dpi=100):
@@ -430,51 +445,233 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
         # Atom Colors
         self.cpk_colors = defaultdict(lambda: "magenta")
         self.cpk_colors.update({
-            1: "white",  #H
-            5: "pink",  #B
-            6: "gray",   #C
-            7: "blue",   #N
-            8: "red",    #O
-            9: "orange",  #F
-            14: "darkgrey", #Si
-            12: "darkgreen", #Mg
-            15: "brown",  #P
-            16: "yellow", #S
-            17: "green",  #Cl
-            26: "darkorange", #Fe
-            24: "darkcyan",    # Cr (Chrom)
-            27: "royalblue",   # Co (Cobalt)
-            28: "silver",      # Ni (Nickel)
-            29: "chocolate",   # Cu (Kupfer)
-            40: "cadetblue",   # Zr (Zirconium)
-            44: "teal",        # Ru (Ruthenium)
-            45: "deeppink",    # Rh (Rhodium) - oft zur Unterscheidung kräftig
-            78: "lightgrey",    # Pt (Platin)
-            35: "darkred",   #Br
-            53: "darkviolet" # I
+            # --- 0. Dummy / Ghost / Special Atoms ---
+            -3: "#DBF568F7", # Gh
+            -2: "#B4C287F7", # Da
+            -1: "#E9778AF7", # X
+            0: "#15FBFBF7", # Bq
+
+            # --- Period 1 ---
+            1: "white",       # H
+            2: "#D9FFFF",     # He (Helium - light blue/whitish)
+
+            # --- Period 2 ---
+            3: "#CC80FF",     # Li (Lithium - violet)
+            4: "#C2FF00",     # Be (Beryllium - light green)
+            5: "pink",        # B
+            6: "gray",        # C
+            7: "blue",        # N
+            8: "red",         # O
+            9: "orange",      # F
+            10: "#B3E3F5",     # Ne (Neon - light blue)
+
+            # --- Period 3 ---
+            11: "#DEE219B0",   # Na
+            12: "darkgreen",   # Mg
+            13: "#BFA6A6",     # Al (Aluminium - silver-pink)
+            14: "darkgrey",    # Si
+            15: "brown",       # P
+            16: "yellow",      # S
+            17: "green",       # Cl
+            18: "#80E1E6",     # Ar (Argon)
+
+            # --- Period 4 (including transition metals) ---
+            19: "#8F40D4",     # K (Potassium - violet)
+            20: "#3DFF00",     # Ca (Calcium - light green)
+            21: "#E6E6E6",     # Sc (Scandium)
+            22: "gray",        # Ti (Titanium)
+            23: "#A6A6AB",     # V (Vanadium)
+            24: "darkcyan",    # Cr
+            25: "#9C7AC7",     # Mn (Manganese)
+            26: "darkorange",  # Fe
+            27: "royalblue",   # Co
+            28: "silver",      # Ni
+            29: "chocolate",   # Cu
+            30: "#7D80B2",     # Zn (Zinc)
+            31: "#C28F8F",     # Ga (Gallium)
+            32: "#668F8F",     # Ge (Germanium)
+            33: "#BD80E3",     # As (Arsenic)
+            34: "#FFA100",     # Se (Selenium)
+            35: "darkred",     # Br
+            36: "#5CB8D1",     # Kr (Krypton)
+
+            # --- Period 5 ---
+            37: "#702EB0",     # Rb (Rubidium)
+            38: "#00FF00",     # Sr (Strontium)
+            39: "#94FFFF",     # Y (Yttrium)
+            40: "cadetblue",   # Zr
+            41: "#73C2C9",     # Nb (Niobium)
+            42: "#54B5B5",     # Mo (Molybdenum)
+            43: "#3B9E9E",     # Tc (Technetium)
+            44: "teal",        # Ru
+            45: "deeppink",    # Rh
+            46: "#006985",     # Pd (Palladium)
+            47: "#E6E6E6",     # Ag (Silver)
+            48: "#FFD98F",     # Cd (Cadmium)
+            49: "#A67573",     # In (Indium)
+            50: "#668080",     # Sn (Tin)
+            51: "#9E51BA",     # Sb (Antimony)
+            52: "#D47A00",     # Te (Tellurium)
+            53: "darkviolet",  # I
+            54: "#429EB0",     # Xe (Xenon)
+
+            # --- Period 6 (including lanthanides & heavy metals) ---
+            55: "#57178F",     # Cs (Caesium)
+            56: "#00C200",     # Ba (Barium)
+            57: "#70D4FF",     # La (Lanthanum)
+            58: "#ffffc7",     # Ce (Cerium)
+            59: "#d9ffc7",     # Pr (Praseodymium)
+            60: "#c7ffc7",     # Nd (Neodymium)
+            61: "#c7ffab",     # Pm (Promethium)
+            62: "#c7ff8f",     # Sm (Samarium)
+            63: "#c7ff66",     # Eu (Europium)
+            64: "#c7ff3d",     # Gd (Gadolinium)
+            65: "#c7ff17",     # Tb (Terbium)
+            66: "#a3ff00",     # Dy (Dysprosium)
+            67: "#b3e300",     # Ho (Holmium)
+            68: "#00d900",     # Er (Erbium)
+            69: "#00b500",     # Tm (Thulium)
+            70: "#009c00",     # Yb (Ytterbium)
+            71: "#008200",     # Lu (Lutetium)
+            72: "#4dc2ff",     # Hf (Hafnium)
+            73: "#4da6ff",     # Ta (Tantalum)
+            74: "#0B0846CD",   # W
+            75: "#2677ff",     # Re (Rhenium)
+            76: "#2645ff",     # Os (Osmium)
+            77: "#1715d4",     # Ir (Iridium)
+            78: "lightgrey",   # Pt
+            79: "#ffd123",     # Au (Gold)
+            80: "#b8b8d1",     # Hg (Mercury)
+            81: "#a6544d",     # Tl (Thallium)
+            82: "#575961",     # Pb (Lead)
+            83: "#9e4fb5",     # Bi (Bismuth)
+            84: "#ab5c00",     # Po (Polonium)
+            85: "#754f45",     # At (Astatine)
+            86: "#428296",     # Rn (Radon)
+
+            # --- Period 7 (actinides to uranium) ---
+            87: "#420066",     # Fr (Francium)
+            88: "#007d00",     # Ra (Radium)
+            89: "#70abfa",     # Ac (Actinium)
+            90: "#00baFF",     # Th (Thorium)
+            91: "#00a1ff",     # Pa (Protactinium)
+            92: "#008fff"      # U (Uranium)
         })
-        # Bond Parameters
+
+        # Bond Parameters (Covalent Radii in Angstroms)
         self.cov_radii = {
-        1: 0.31,   # H
-        5: 0.82,   # B
-        6: 0.76,   # C
-        7: 0.71,   # N
-        8: 0.66,   # O
-        9: 0.57,   # F
-        14: 1.11,  # Si
-        15: 1.06,  # P
-        16: 1.05,  # S
-        17: 1.02,  # Cl
-        35: 1.20,  # Br
-        53: 1.39,  # I
-        24: 1.39,  # Cr
-        27: 1.26,  # Co
-        28: 1.21,  # Ni
-        29: 1.32,  # Cu
-        40: 1.48,  # Zr
-        44: 1.26,  # Ru
-        45: 1.35,  # Rh
-        78: 1.28   # Pt
+            # --- Special / Dummy / Ghost Atoms ---
+            -4: 1.00,  # XX
+            -3: 1.00,  # Gh (Ghost atom)
+            -2: 1.00,  # Da (Dummy atom)
+            -1: 1.00,  # X (Extra point/axis)
+            0: 0.00,  # Bq (Bucky-quark / Ghost for NICS)
+
+            # --- Period 1 ---
+            1: 0.31,  # H (Hydrogen)
+            2: 0.28,  # He (Helium)
+
+            # --- Period 2 ---
+            3: 1.28,  # Li (Lithium)
+            4: 0.96,  # Be (Beryllium)
+            5: 0.82,  # B (Boron)
+            6: 0.76,  # C (Carbon)
+            7: 0.71,  # N (Nitrogen)
+            8: 0.66,  # O (Oxygen)
+            9: 0.57,  # F (Fluorine)
+            10: 0.58,  # Ne (Neon)
+
+            # --- Period 3 ---
+            11: 1.66,  # Na (Sodium)
+            12: 1.41,  # Mg (Magnesium)
+            13: 1.21,  # Al (Aluminium)
+            14: 1.11,  # Si (Silicon)
+            15: 1.06,  # P (Phosphorus)
+            16: 1.05,  # S (Sulfur)
+            17: 1.02,  # Cl (Chlorine)
+            18: 1.06,  # Ar (Argon)
+
+            # --- Period 4 (including transition metals) ---
+            19: 2.03,  # K (Potassium)
+            20: 1.76,  # Ca (Calcium)
+            21: 1.70,  # Sc (Scandium)
+            22: 1.60,  # Ti (Titanium)
+            23: 1.53,  # V (Vanadium)
+            24: 1.39,  # Cr (Chromium)
+            25: 1.39,  # Mn (Manganese)
+            26: 1.32,  # Fe (Iron)
+            27: 1.26,  # Co (Cobalt)
+            28: 1.21,  # Ni (Nickel)
+            29: 1.32,  # Cu (Copper)
+            30: 1.22,  # Zn (Zinc)
+            31: 1.22,  # Ga (Gallium)
+            32: 1.20,  # Ge (Germanium)
+            33: 1.19,  # As (Arsenic)
+            34: 1.20,  # Se (Selenium)
+            35: 1.20,  # Br (Bromine)
+            36: 1.16,  # Kr (Krypton)
+
+            # --- Period 5 ---
+            37: 2.20,  # Rb (Rubidium)
+            38: 1.95,  # Sr (Strontium)
+            39: 1.90,  # Y (Yttrium)
+            40: 1.48,  # Zr (Zirconium)
+            41: 1.47,  # Nb (Niobium)
+            42: 1.46,  # Mo (Molybdenum)
+            43: 1.43,  # Tc (Technetium)
+            44: 1.26,  # Ru (Ruthenium)
+            45: 1.35,  # Rh (Rhodium)
+            46: 1.39,  # Pd (Palladium)
+            47: 1.45,  # Ag (Silver)
+            48: 1.44,  # Cd (Cadmium)
+            49: 1.42,  # In (Indium)
+            50: 1.39,  # Sn (Tin)
+            51: 1.39,  # Sb (Antimony)
+            52: 1.38,  # Te (Tellurium)
+            53: 1.39,  # I (Iodine)
+            54: 1.40,  # Xe (Xenon)
+
+            # --- Period 6 (including lanthanides & heavy metals) ---
+            55: 2.44,  # Cs (Caesium)
+            56: 2.15,  # Ba (Barium)
+            57: 2.07,  # La (Lanthanum)
+            58: 2.04,  # Ce (Cerium)
+            59: 2.03,  # Pr (Praseodymium)
+            60: 2.01,  # Nd (Neodymium)
+            61: 1.99,  # Pm (Promethium)
+            62: 1.98,  # Sm (Samarium)
+            63: 1.98,  # Eu (Europium)
+            64: 1.96,  # Gd (Gadolinium)
+            65: 1.94,  # Tb (Terbium)
+            66: 1.92,  # Dy (Dysprosium)
+            67: 1.92,  # Ho (Holmium)
+            68: 1.89,  # Er (Erbium)
+            69: 1.90,  # Tm (Thulium)
+            70: 1.87,  # Yb (Ytterbium)
+            71: 1.87,  # Lu (Lutetium)
+            72: 1.75,  # Hf (Hafnium)
+            73: 1.70,  # Ta (Tantalum)
+            74: 1.62,  # W (Tungsten)
+            75: 1.51,  # Re (Rhenium)
+            76: 1.44,  # Os (Osmium)
+            77: 1.41,  # Ir (Iridium)
+            78: 1.28,  # Pt (Platinum)
+            79: 1.36,  # Au (Gold)
+            80: 1.32,  # Hg (Mercury)
+            81: 1.45,  # Tl (Thallium)
+            82: 1.46,  # Pb (Lead)
+            83: 1.48,  # Bi (Bismuth)
+            84: 1.40,  # Po (Polonium)
+            85: 1.50,  # At (Astatine)
+            86: 1.50,  # Rn (Radon)
+
+            # --- Period 7 (actinides to uranium) ---
+            87: 2.60,  # Fr (Francium)
+            88: 2.21,  # Ra (Radium)
+            89: 2.15,  # Ac (Actinium)
+            90: 2.06,  # Th (Thorium)
+            91: 2.00,  # Pa (Protactinium)
+            92: 1.96   # U (Uranium)
         }
         # Standard Radius for unknown elements
         self.default_radius = 1.0
@@ -608,7 +805,7 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
             plotter.clear_actors() # clear PyVista Plotter 
             #plotter.enable_anti_aliasing() 
             visual_objects = draw_mol(data_.atom_points[id], data_.atom_types[id], 
-                        self.cpk_colors,self.cov_radii, self.default_radius)
+                        self.cpk_colors,self.cov_radii, self.default_radius, is_gpaw=data_.is_gpaw)
             for mesh, args in visual_objects:
                     if tab == 2: 
                         plotter.add_mesh(mesh, reset_camera=False, smooth_shading=True, **args)
@@ -677,7 +874,8 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
             self.cpk_colors, 
             self.cov_radii, 
             self.default_radius,
-            highlight_ids=highlight_ids 
+            highlight_ids=highlight_ids, 
+            is_gpaw=data_.is_gpaw
         )
         
         for mesh, args in visual_objects:
@@ -856,12 +1054,12 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
         self.plotter_3.clear()
         
         # Original Structure
-        obj1 = draw_mol(coords1, types, self.cpk_colors, self.cov_radii, self.default_radius)
+        obj1 = draw_mol(coords1, types, self.cpk_colors, self.cov_radii, self.default_radius, is_gpaw=data_.is_gpaw)
         for mesh, args in obj1:
             self.plotter_3.add_mesh(mesh, opacity=0.5, **args) # Leicht transparent
 
         # Rotated Structure 2
-        obj2 = draw_mol(aligned_coords2, types, self.cpk_colors, self.cov_radii, self.default_radius)
+        obj2 = draw_mol(aligned_coords2, types, self.cpk_colors, self.cov_radii, self.default_radius, is_gpaw=data_.is_gpaw)
         for mesh, args in obj2:
             # copy **args and add "yellow"
             highlight_args = {**args, "color": "yellow"} 
@@ -990,12 +1188,12 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
         self.plotter_3.clear()
         
         # (Original = Ref)
-        obj1 = draw_mol(coords1_rigid, types_ref, self.cpk_colors, self.cov_radii, self.default_radius)
+        obj1 = draw_mol(coords1_rigid, types_ref, self.cpk_colors, self.cov_radii, self.default_radius, is_gpaw=data_.is_gpaw)
         for mesh, args in obj1:
             self.plotter_3.add_mesh(mesh, opacity=0.5, **args) # Leicht transparent
 
         # (Aligned = TARGET)
-        obj2 = draw_mol(aligned_coords2, types_target, self.cpk_colors, self.cov_radii, self.default_radius)
+        obj2 = draw_mol(aligned_coords2, types_target, self.cpk_colors, self.cov_radii, self.default_radius, is_gpaw=data_.is_gpaw)
         for mesh, args in obj2:
             # creates copy and highlights in yellow
             highlight_args = {**args, "color": "yellow"} 
@@ -1154,9 +1352,30 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
 
         menu.exec_(widget.mapToGlobal(pos))
 
-        # --- REFRESH ---
-        # Explicitly return focus after the menu closes
-        widget.setFocus()
+        # --- THE CRITICAL FOCUS & INPUT UNBLOCKING CHAIN ---
+        # 1. Force the internal VTK state machine to exit any active dolly operations immediately
+        if hasattr(plotter.iren, 'RightButtonReleaseEvent'):
+            self.plotter.iren.RightButtonReleaseEvent()
+        
+        iren_style = plotter.iren.get_interactor_style()
+        if iren_style is not None:
+            if hasattr(iren_style, 'EndDolly'):
+                iren_style.EndDolly()
+            if hasattr(iren_style, 'EndInteraction'):
+                iren_style.EndInteraction()
+        
+        # 3. Re-initialize and sync the core VTK interactor pipeline
+        plotter.iren.initialize()
+        if hasattr(plotter.iren, 'InvokeEvent'):
+            plotter.iren.InvokeEvent("MouseMoveEvent")
+        
+        # 4. Force OS window handles to release focus constraints back to main process
+        if hasattr(plotter.iren, 'ForceFocus'):
+            self.plotter.iren.ForceFocus()
+        
+        self.activateWindow()
+
+        # Execute clean screen buffer redraw
         plotter.render()
 
     def handle_change_bkgr(self, idx):
@@ -1349,10 +1568,49 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
         self.progressBar.setFormat("Video Export started... %p%") 
         self.progressBar.setRange(0, length)
         self.progressBar.show()
+        self.cancel_export.show()
+        
+        self.abort_export = False # see self.request_stop_worker from Blender Multi
 
+        # Block Zoom
+        plotter.enable_terrain_style(mouse_wheel_zooms=False)
+        
         # 4. Iterate through frames
         for i in range(length):
             plotter.clear_actors()
+
+            # === THE SYNCHRONOUS SAFTEY NET ===
+            # If the user clicked the abort button, processEvents() caught it,
+            # and we can break the loop instantly!
+            if getattr(self, 'abort_export', False):
+                # 1. Close the movie writer context if PyVista has it open.
+                # This unlocks the file handle in Windows/Linux instantly!
+                if hasattr(plotter, 'mwriter') and plotter.mwriter is not None:
+                    try:
+                        plotter.mwriter.close()
+                    except Exception as e:
+                        print(f"Safe movie closure warning: {e}")
+            
+                # 2. Forcefully delete the half-written MP4 file from disk
+                if path and os.path.exists(path):
+                    try:
+                        os.remove(path)
+                        self.log(f"Unfinished animation file safely deleted: {os.path.basename(path)}", "warning")
+                    except Exception as e:
+                        self.log(f"Could not delete temporary MP4 file: {e}")
+            
+                # 3. Reset GUI
+                self.progressBar.setRange(0, 100)
+                self.progressBar.setValue(0)
+                self.progressBar.hide()
+                self.cancel_export.hide()
+                self.cancel_export.setEnabled(True)
+                self.plot_picked(idx, i)
+                # enable Zoom again
+                plotter.enable_terrain_style(mouse_wheel_zooms=True)
+                
+                self.log("MP4 Export aborted by user.", "warning")
+                return  # Clean exit
             
             # draw molecules
             visual_objects = draw_mol(
@@ -1360,7 +1618,8 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
                 data_.atom_types[i], 
                 self.cpk_colors, 
                 self.cov_radii, 
-                self.default_radius
+                self.default_radius,
+                is_gpaw=data_.is_gpaw
             )
             
             for mesh, args in visual_objects:
@@ -1384,6 +1643,10 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
             QtWidgets.QApplication.processEvents()
 
         # 5. Finish
+        
+        # enable Zoom again
+        plotter.enable_terrain_style(mouse_wheel_zooms=True)
+
         try:
             # if mwriter is directly available (Standard )
             if hasattr(plotter, 'mwriter') and plotter.mwriter:
@@ -1396,6 +1659,7 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
         except Exception as e:
             self.log(f"error: {e}", "error")
         self.progressBar.hide()
+        self.cancel_export.hide()
         self.log(f"video export complete, {os.path.basename(path)}", "success")
 
     def handle_povray(self, idx):
@@ -1416,7 +1680,7 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
         export_pov_header(length,path,object)
         for i in range(length):
             export_pov_mol(np.array(data_.atom_points[i]),data_.atom_types[i],self.cov_radii,
-                           self.default_radius,self.cpk_colors,path,object,i+1)
+                           self.default_radius,self.cpk_colors,path,object,i+1, is_gpaw=data_.is_gpaw)
         self.log(f"POV-Ray *.inc written: {os.path.basename(path)}", "success")
 
     ### Blender MULTI File:
@@ -1427,16 +1691,37 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
         self.cancel_export.setEnabled(True)
         if success:
             generate_blender_script_multi(folder, script_name)
-            self.log(f"Blender multi file export done to {folder}", "success")
-            self.log(f"Blender Import and Animate Script written to {script_name}", "success")
+            self.log(f"Blender multi file export done to {os.path.basename(folder)}", "success")
+            self.log(f"Blender Import and Animate Script written to {os.path.basename(script_name)}", "success")
         else:
-            self.log(f"Export cancelled", "warning")
-    
+            self.log(f"Export canceled", "warning")
+            if os.path.exists(folder):
+                reply = QMessageBox.question(
+                    self,
+                    "Delete Directory?",
+                    f"The export was canceled or finished.\nDo you want to permanently delete the folder:\n'{os.path.basename(folder)}'?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No  # Set 'No' as default safety fallback
+                )
+                if reply == QMessageBox.StandardButton.Yes:
+                    try:
+                        # The lambda catches the error, forces write permissions, and re-runs the deletion
+                        shutil.rmtree(folder, onexc=lambda f, p, e: (os.chmod(p, 0o777), f(p)))
+                        self.log(f"Cleared directory: {os.path.basename(folder)}", "warning")
+                    except Exception as e:
+                        self.log(f"Failed to clear directory: {str(e)}", "error")
+                else:
+                    self.log(f"Directory preserved at user request: {os.path.basename(folder)}", "warning")
+
     def request_stop_worker(self):
         if hasattr(self, 'worker'):
             self.worker.stop()
             self.cancel_export.setEnabled(False) # prevents double click
-
+        if hasattr(self, 'one_worker'):  # Blender One
+            self.one_worker.stop()
+            self.cancel_export.setEnabled(False) # prevents double click
+        self.abort_export = True # non worker export, mp4
+        
     def update_progress(self, val):
         self.progressBar.setValue(val)
         if val > 0:
@@ -1461,11 +1746,12 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
         pure_cpk = dict(self.cpk_colors) 
         pure_radii = dict(self.cov_radii)
         def_rad = self.default_radius
+        is_gpaw = data_.is_gpaw
 
         # 2. Create the list of tasks for EVERY frame
         # This is the list the executor will iterate over later
         tasks = [
-            (i, raw_points[i], raw_types[i], pure_cpk, pure_radii, def_rad, folder, base_name, obj_prefix)
+            (i, raw_points[i], raw_types[i], pure_cpk, pure_radii, def_rad, folder, base_name, obj_prefix, is_gpaw)
             for i in range(len(raw_points))
         ]
 
@@ -1473,22 +1759,29 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
         self.progressBar.show()
         self.cancel_export.show()
 
-        self.worker = ExportWorker(tasks, folder, base_name, obj_prefix, script_name)
+        self.worker = ExportWorker(tasks, folder, base_name, obj_prefix, script_name, is_gpaw)
         self.worker.progress.connect(self.update_progress)
         self.worker.finished.connect(self.on_export_finished)
         self.worker.start()
 
     ### Blender ONE File :
-    def on_one_file_finished(self, success, path, script_name):
+    def on_one_file_finished(self, success, path, result):
         self.progressBar.hide()
         self.progressBar.setRange(0, 100) # reset progressbar
         self.cancel_export.hide()
+        self.cancel_export.setEnabled(True)
         if success:
+            if result == '':
+                result = "script.py"
             # generate blender script
-            generate_blender_script_one(path, script_name)
+            generate_blender_script_one(result)
             self.log(f"Blender One File export complete, file written: {os.path.basename(path)}", "success")
-            self.log(f"Blender Import and Animate Script written to: {script_name}", "success")
-            
+            self.log(f"Blender Import and Animate Script written to: {os.path.basename(result)}", "success")
+        else:
+            if result == 'canceled':  # see self.request_stop_worker() from Blender Multi
+                self.log(f"Blender One File export canceled by user request", "warning")
+            else:
+                self.log(f"Blender One File export Error: {result}", "error")
     def handle_blender_one(self, idx):
         path, _ = QFileDialog.getSaveFileName(
                     None, 
@@ -1504,15 +1797,18 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
         if data_ is None: return
         
         obj_prefix = "mol" # For the object inside: mol_001
-        script_name = "import_and_animate.py" # blender Script
+
+        path_obj = Path(path)
+        script_base = f"{path_obj.stem}_import_and_animate.py"
+        script_name = path_obj.with_name(script_base)
 
         self.progressBar.setRange(0, 0) 
         self.progressBar.setTextVisible(True)
         self.progressBar.show()
         self.cancel_export.show()
         self.one_worker = OneFileExportWorker(data_, path, obj_prefix, script_name, self.cpk_colors, 
-                                          self.cov_radii, self.default_radius)
-        self.one_worker.finished.connect(self.on_one_file_finished)
+                                          self.cov_radii, self.default_radius, is_gpaw=data_.is_gpaw)
+        self.one_worker.export_finished.connect(self.on_one_file_finished)
         self.one_worker.start()
 
     def is_color_light(self, qcolor):

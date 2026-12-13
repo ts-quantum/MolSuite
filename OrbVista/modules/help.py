@@ -1,41 +1,85 @@
-import os
+import os, sys, subprocess
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QTextEdit
-from PySide6.QtWebEngineWidgets import QWebEngineView # <-- WICHTIG: Den echten Browser importieren
+
+if not sys.platform.startswith("linux"):
+    from PySide6.QtWebEngineWidgets import QWebEngineView
+
 from PySide6.QtCore import QUrl
+
 os.environ["QT_LOGGING_RULES"] = "*.warning=false"
+
+import os
+import sys
+import webbrowser
+from pathlib import Path
+from PySide6.QtWidgets import QDialog, QVBoxLayout, QMessageBox
+from PySide6.QtCore import QUrl
+
+# WebEngine-Module nur unter macOS / Windows laden
+if not sys.platform.startswith("linux"):
+    from PySide6.QtWebEngineWidgets import QWebEngineView
+    from PySide6.QtWebEngineCore import QWebEngineSettings
+
+os.environ["QT_LOGGING_RULES"] = "*.warning=false"
+
 
 class HelpWindow(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
+
+        # determine path to index.html (all OS)
+        aktueller_ordner = os.path.dirname(os.path.abspath(__file__))
+        manual_ordner = os.path.join(aktueller_ordner, "manual")
+        self.startseiten_pfad = os.path.abspath(os.path.join(manual_ordner, "index.html"))
+
+        # Do not build QtWebEngine-Widget under linux
+        if sys.platform.startswith("linux"):
+            return
+
+        # --- from here macOS / Windows ---
         self.setWindowTitle("OrbVista Help & Manual")
-        
-        # Etwas größer starten, da wir jetzt ein Seitenmenü haben
-        self.resize(900, 600) 
-        
+        self.resize(900, 600)
+
         layout = QVBoxLayout(self)
-        # Abstände des Layouts auf 0 setzen, damit der Browser den kompletten Platz ausfüllt
         layout.setContentsMargins(0, 0, 0, 0)
 
-        # 1. Wir ersetzen QTextEdit durch die QWebEngineView
         self.browser = QWebEngineView()
         layout.addWidget(self.browser)
 
-        # 2. Pfade definieren
-        aktueller_ordner = os.path.dirname(os.path.abspath(__file__))
-        # Pfad zu deinem Handbuch-Ordner
-        manual_ordner = os.path.join(aktueller_ordner, "./manual")
-        startseiten_pfad = os.path.join(manual_ordner, "index.html")
-
-        if os.path.exists(startseiten_pfad):
-            # 3. WICHTIG: Wir laden die Datei als echte lokale URL.
-            # Dadurch weiß der Browser, wo der "manual"-Ordner liegt.
-            # Wenn du jetzt in der Sidebar auf einen Link klickst, wechselt 
-            # der Browser die Seite völlig automatisch, ohne weiteren Python-Code!
-            ziel_url = QUrl.fromLocalFile(startseiten_pfad)
+        if os.path.exists(self.startseiten_pfad):
+            ziel_url = QUrl.fromLocalFile(self.startseiten_pfad)
             self.browser.setUrl(ziel_url)
         else:
-            # Fallback, falls die Datei fehlt
-            self.browser.setHtml(f"<h1>Manual file not found at:<br>{startseiten_pfad}</h1>")
+            self.browser.setHtml(
+                f"<h1>Manual file not found at:<br>{self.startseiten_pfad}</h1>"
+            )
+
+    def show(self):
+        if sys.platform.startswith("linux"):
+            if os.path.exists(self.startseiten_pfad):
+                url = Path(self.startseiten_pfad).as_uri()
+                
+                # secure environment for system-browser
+                clean_env = os.environ.copy()
+                clean_env.pop("LD_LIBRARY_PATH", None)
+                
+                # open standard browser vie xdg-open w/o KDE/Qt conflict
+                subprocess.Popen(["xdg-open", url], env=clean_env)
+            else:
+                QMessageBox.warning(
+                    self.parent(),
+                    "Manual not found",
+                    f"Manual file not found at:\n{self.startseiten_pfad}",
+                )
+            return
+
+        super().show()
+
+    def raise_(self):
+        # prevents raising of an empty dialog under Linux
+        if sys.platform.startswith("linux"):
+            return
+        super().raise_()
 
 class CreditsWindow(QDialog):
     def __init__(self, parent=None):

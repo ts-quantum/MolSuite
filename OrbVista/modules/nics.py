@@ -1,6 +1,6 @@
 import numpy as np
 import pyvista as pv
-from scipy.interpolate import Rbf #### check!!!
+from scipy.interpolate import Rbf 
 from scipy.spatial import cKDTree
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel, QComboBox, QDialogButtonBox
 
@@ -532,7 +532,7 @@ def plot_nics_data(types, points, surface, modus, nics_tensor, nics_data):
     # --- VISUALIZATION ---
     if modus == 'zz':
         # Use the vector projection parser
-        scalar_title = "NICS_zz (ppm)"
+        scalar_title = "NICS_zz [ppm]"
         # Calculate values individually for each point during plotting
         nics_data = []
         visual_objects = []

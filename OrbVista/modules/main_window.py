@@ -380,6 +380,10 @@ class Ui_MainWindow(object):
 
         self.gridLayout.addWidget(self.input_v_min, 1, 1, 1, 1)
 
+        self.show_axes = QCheckBox(self.groupBox_2)
+        self.show_axes.setObjectName(u"show_axes")
+        self.show_axes.setGeometry(QRect(0, 120, 92, 20))
+        self.show_axes.setChecked(True)
         self.label_tensor_scale = QLabel(self.dens)
         self.label_tensor_scale.setObjectName(u"label_tensor_scale")
         self.label_tensor_scale.setGeometry(QRect(280, 100, 91, 16))
@@ -514,36 +518,23 @@ class Ui_MainWindow(object):
 
         self.gridLayout_2.addWidget(self.plane_ny, 1, 2, 1, 1)
 
-        self.layoutWidget_7 = QWidget(self.nics_input)
-        self.layoutWidget_7.setObjectName(u"layoutWidget_7")
-        self.layoutWidget_7.setGeometry(QRect(0, 30, 162, 60))
-        self.formLayout = QFormLayout(self.layoutWidget_7)
-        self.formLayout.setObjectName(u"formLayout")
-        self.formLayout.setContentsMargins(0, 0, 0, 0)
-        self.label_8 = QLabel(self.layoutWidget_7)
+        self.label_8 = QLabel(self.nics_input)
         self.label_8.setObjectName(u"label_8")
-
-        self.formLayout.setWidget(0, QFormLayout.LabelRole, self.label_8)
-
-        self.b_box_padding = QDoubleSpinBox(self.layoutWidget_7)
+        self.label_8.setGeometry(QRect(14, 31, 84, 31))
+        self.label_8.setWordWrap(True)
+        self.b_box_padding = QDoubleSpinBox(self.nics_input)
         self.b_box_padding.setObjectName(u"b_box_padding")
+        self.b_box_padding.setGeometry(QRect(106, 31, 68, 24))
         self.b_box_padding.setSingleStep(0.500000000000000)
         self.b_box_padding.setValue(1.000000000000000)
-
-        self.formLayout.setWidget(0, QFormLayout.FieldRole, self.b_box_padding)
-
-        self.label_11 = QLabel(self.layoutWidget_7)
+        self.label_11 = QLabel(self.nics_input)
         self.label_11.setObjectName(u"label_11")
-
-        self.formLayout.setWidget(1, QFormLayout.LabelRole, self.label_11)
-
-        self.nics_padding = QDoubleSpinBox(self.layoutWidget_7)
+        self.label_11.setGeometry(QRect(14, 73, 84, 16))
+        self.nics_padding = QDoubleSpinBox(self.nics_input)
         self.nics_padding.setObjectName(u"nics_padding")
+        self.nics_padding.setGeometry(QRect(106, 73, 68, 24))
         self.nics_padding.setSingleStep(0.500000000000000)
         self.nics_padding.setValue(1.000000000000000)
-
-        self.formLayout.setWidget(1, QFormLayout.FieldRole, self.nics_padding)
-
         self.tabWidget.addTab(self.nics_input, "")
         self.input_control = QWidget()
         self.input_control.setObjectName(u"input_control")
@@ -710,18 +701,18 @@ class Ui_MainWindow(object):
         self.animate_freq = QPushButton(self.freq)
         self.animate_freq.setObjectName(u"animate_freq")
         self.animate_freq.setGeometry(QRect(0, 292, 101, 32))
-        self.widget = QWidget(self.freq)
-        self.widget.setObjectName(u"widget")
-        self.widget.setGeometry(QRect(110, 294, 131, 26))
-        self.horizontalLayout_4 = QHBoxLayout(self.widget)
+        self.layoutWidget = QWidget(self.freq)
+        self.layoutWidget.setObjectName(u"layoutWidget")
+        self.layoutWidget.setGeometry(QRect(110, 294, 132, 26))
+        self.horizontalLayout_4 = QHBoxLayout(self.layoutWidget)
         self.horizontalLayout_4.setObjectName(u"horizontalLayout_4")
         self.horizontalLayout_4.setContentsMargins(0, 0, 0, 0)
-        self.label_9 = QLabel(self.widget)
+        self.label_9 = QLabel(self.layoutWidget)
         self.label_9.setObjectName(u"label_9")
 
         self.horizontalLayout_4.addWidget(self.label_9)
 
-        self.amplitude = QDoubleSpinBox(self.widget)
+        self.amplitude = QDoubleSpinBox(self.layoutWidget)
         self.amplitude.setObjectName(u"amplitude")
         self.amplitude.setMinimum(0.010000000000000)
         self.amplitude.setMaximum(5.000000000000000)
@@ -859,7 +850,7 @@ class Ui_MainWindow(object):
 
         self.retranslateUi(MainWindow)
 
-        self.tabWidget.setCurrentIndex(0)
+        self.tabWidget.setCurrentIndex(2)
         self.stackedWidget.setCurrentIndex(1)
         self.mo_tab.setCurrentIndex(0)
 
@@ -951,6 +942,7 @@ class Ui_MainWindow(object):
         self.label_29.setText(QCoreApplication.translate("MainWindow", u"Clim Max", None))
         self.check_scalar_bar.setText(QCoreApplication.translate("MainWindow", u"Show Colorbar", None))
         self.autoscale.setText(QCoreApplication.translate("MainWindow", u"Autoscale", None))
+        self.show_axes.setText(QCoreApplication.translate("MainWindow", u"Show Axes", None))
         self.label_tensor_scale.setText(QCoreApplication.translate("MainWindow", u"Tensor Scaling", None))
         self.tabWidget.setTabText(self.tabWidget.indexOf(self.dens), QCoreApplication.translate("MainWindow", u"Settings", None))
         self.bounding_box.setText(QCoreApplication.translate("MainWindow", u"Bounding Box", None))
@@ -969,7 +961,7 @@ class Ui_MainWindow(object):
         self.nics_add_plane.setText(QCoreApplication.translate("MainWindow", u"Add Plane", None))
         self.label_x.setText(QCoreApplication.translate("MainWindow", u"Points nx", None))
         self.label_y.setText(QCoreApplication.translate("MainWindow", u"Points ny", None))
-        self.label_8.setText(QCoreApplication.translate("MainWindow", u"Padding", None))
+        self.label_8.setText(QCoreApplication.translate("MainWindow", u"Bounding Box Padding", None))
         self.label_11.setText(QCoreApplication.translate("MainWindow", u"NICS Padding", None))
         self.tabWidget.setTabText(self.tabWidget.indexOf(self.nics_input), QCoreApplication.translate("MainWindow", u"NICS Input", None))
         self.gen_input.setText(QCoreApplication.translate("MainWindow", u"Gen Input", None))
@@ -1011,7 +1003,7 @@ class Ui_MainWindow(object):
         self.label_5.setText(QCoreApplication.translate("MainWindow", u"Select Molecular Orbital", None))
         self.abort.setText(QCoreApplication.translate("MainWindow", u"abort", None))
         self.menuFile.setTitle(QCoreApplication.translate("MainWindow", u"File", None))
-        self.menuAnalysis.setTitle(QCoreApplication.translate("MainWindow", u"Analysis", None))
+        self.menuAnalysis.setTitle(QCoreApplication.translate("MainWindow", u"Advanced", None))
         self.menuApp.setTitle(QCoreApplication.translate("MainWindow", u"App", None))
         self.menuPlot.setTitle(QCoreApplication.translate("MainWindow", u"Plot", None))
         self.menuExport.setTitle(QCoreApplication.translate("MainWindow", u"Export", None))

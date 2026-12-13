@@ -5,7 +5,7 @@ from PySide6.QtCore import QStringListModel, QThread, Signal
 from pyvistaqt import QtInteractor 
 import pyvista as pv
 import numpy as np
-import os, io
+import os, io, sys
 import matplotlib 
 from matplotlib import colormaps
 matplotlib.use('QtAgg')
@@ -24,6 +24,7 @@ from modules.nics import (cuboid, gen_bounding_plane)
 from modules.export import (export_pov_colorbar, export_pov_esp, export_pov_mol, export_pov_header_esp,
                             export_pov_header_mol, export_mol_only, export_pov_header_mol_only, create_3d_colorbar_group)
 from modules.two_d_slicing_win import Ui_Form
+
 class ESPWorkerThread(QThread):
     finished = Signal(object)  # returns final data
     error = Signal(str)
@@ -235,8 +236,13 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
         
         self.clip.valueChanged.connect(self.clip_changed)
         self.autoscale.toggled.connect(self.autoscale_toggled)
+        self.autoscale.setChecked(False)
+        self.autoscale.setChecked(True) 
         self.c_min.returnPressed.connect(self.c_min_changed)
         self.c_max.returnPressed.connect(self.c_max_changed)
+
+        self.show_axes.setChecked(True)
+        self.show_axes.toggled.connect(self.axes_toggled)
         
         # set default
         self.add_bd_plane.setAutoDefault(False)
@@ -253,6 +259,14 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
         # 2. Create PyVista Plotter 
         plt = QtInteractor(self.three_d_view) 
         plt.set_background("#19135BED")
+        self.sb_text_color = (0.5, 0.5, 0.5)
+        self.sargs = {
+                    "fmt": "%1.2e",          # 2 decimal places in scientific notation (e.g., 2.50e-02)
+                    "n_labels": 5,           # Exactly 5 evenly distributed ticks (Min, 3x Mid, Max)
+                    "title_font_size": 12,   # 
+                    "label_font_size": 12,   # 
+                    "shadow": False,         #
+                }
         plt.add_axes()
         # 3. Embed the plotter into the container layout.
         # Missing layout for vtk_container in the Designer:
@@ -272,6 +286,10 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
             left_clicking=True # Atom picking (masking) by left click
         )
         self.plotter = plt
+        if sys.platform.startswith("linux"):
+            self.plotter.setAttribute(QtCore.Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
+            self.plotter.setAttribute(QtCore.Qt.WidgetAttribute.WA_NoSystemBackground, True)
+            self.make_plotter_flicker_free(self.plotter)
         self.plotter.interactor.mouseDoubleClickEvent = self._on_qt_double_click
         self.plotter.iren.add_observer("KeyPressEvent", lambda interactor, event: self.keyPressEvent(QtGui.QKeyEvent(
             QtCore.QEvent.Type.KeyPress, 
@@ -350,6 +368,54 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
         self.cmap_box.addItems(cmaps)
         self.cmap_box.setCurrentText(self.c_map)
         self.cmap_box.currentTextChanged.connect(self.cmap_changed)
+
+    def make_plotter_flicker_free(self, plotter):
+        """Bundles multiple render/update calls within one event cycle into a single frame."""
+        original_render = plotter.render
+        original_add_mesh = plotter.add_mesh
+        original_clear_actors = plotter.clear_actors
+
+        # Bind timer to 'self' (MainWindow) to ensure reliable execution in the Qt event loop
+        render_timer = QtCore.QTimer(self)
+        render_timer.setSingleShot(True)
+        render_timer.setInterval(0)
+
+        def execute_render():
+            plotter.suppress_rendering = False
+            original_render()
+            plotter.update()  # Force QOpenGLWidget buffer swap on Linux/X11
+
+        render_timer.timeout.connect(execute_render)
+
+        def deferred_render(*args, **kwargs):
+            # Render synchronously if a video export is currently active
+            if getattr(plotter, "mwriter", None) is not None:
+                return original_render(*args, **kwargs)
+            if not render_timer.isActive():
+                render_timer.start()
+
+        def deferred_add_mesh(*args, **kwargs):
+            # Prevent intermediate renders while adding individual meshes
+            if getattr(plotter, "mwriter", None) is None:
+                kwargs["render"] = False
+            res = original_add_mesh(*args, **kwargs)
+            deferred_render()
+            return res
+
+        def deferred_clear_actors(*args, **kwargs):
+            # Prevent drawing an empty frame right after clearing actors
+            plotter.suppress_rendering = True
+            try:
+                res = original_clear_actors(*args, **kwargs)
+            finally:
+                plotter.suppress_rendering = False
+            deferred_render()
+            return res
+
+        plotter.render = deferred_render
+        plotter.add_mesh = deferred_add_mesh
+        plotter.clear_actors = deferred_clear_actors
+
 
 ##########################################################################
     def transfer_exit_clicked(self):
@@ -603,6 +669,7 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
                 "📸 Save Image": self.handle_save_geo_image,
                 "👥 Copy Image": self.handle_copy_geo_image,
                 "🎨 Change Background": self.handle_change_bgr,
+                "🖍️ Change Colorbar Font Color": self.handle_cb_txt_color,
                 "🎬 Export to POV-Ray": self.export_povray,
                 "🎨 Export to Blender": self.export_blender,
             }
@@ -639,7 +706,7 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
         plotter.render()
 
     def handle_save_geo_image(self, idx):
-        path, _ = QFileDialog.getSaveFileName(None, "Save Image", "image", "Image (*.png)")
+        path, _ = QFileDialog.getSaveFileName(None, "Save Image", "image.png", "Image (*.png)")
         if path:
             self.plotter.screenshot(path)
             self.lineEdit.setText(f"✅ 3D image saved, {os.path.basename(path)}")
@@ -702,8 +769,22 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
                plotter.set_background(color_bottom.name())
            plotter.render()
 
+    def handle_cb_txt_color(self, idx=None):
+        initial_color = QColor.fromRgbF(*self.sb_text_color)
+        color = QColorDialog.getColor(initial_color, self, "Select ScalarBar Text Color")
+        if not color.isValid():
+            return
+        self.sb_text_color = color.getRgbF()[:3]
+
+        if self.plotter.scalar_bars:
+            for sb in self.plotter.scalar_bars.values():
+                sb.GetTitleTextProperty().SetColor(*self.sb_text_color)
+                sb.GetLabelTextProperty().SetColor(*self.sb_text_color)
+                sb.Modified()
+            self.plotter.render()
+
     def export_povray(self, idx):
-        path, _ = QFileDialog.getSaveFileName(None, "Export POV-Ray", "POV-Ray", "povray (*.inc)")
+        path, _ = QFileDialog.getSaveFileName(None, "Export POV-Ray", "POV-Ray.inc", "povray (*.inc)")
         if path:
             raw_name=os.path.splitext(os.path.basename(path))[0]
             # Replace hyphens with underscores (since '-' is interpreted as a minus in POV-Ray!)
@@ -733,7 +814,7 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
             self.lineEdit.setText(f"✅ POV-Ray export successful: Created '{raw_name}.inc'")
 
     def export_blender(self, idx):
-        path, _ = QFileDialog.getSaveFileName(None, "Export Blender", "Blender", "Blender (*.glb)")
+        path, _ = QFileDialog.getSaveFileName(None, "Export Blender", "Blender.glb", "Blender (*.glb)")
         if path:
             # Export Molecular Structure and 2D Slice
             export_plotter = pv.Plotter(off_screen=True)
@@ -753,7 +834,7 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
                 if self.scalar_title in valid_titles:     
                     # === THE DEFINITIVE 3D EXTRUSION BALANCER FOR GLTF ===
                     # 1. Convert the StructuredGrid plane into a clean PolyData mesh
-                    poly_plane = self.fine_plane.extract_surface()
+                    poly_plane = self.fine_plane.extract_surface(algorithm="dataset_surface")
                     
                     # 2. Compute the exact out-of-plane normal vector of your slice
                     # This ensures we extrude perfectly perpendicular to the plane angle!
@@ -911,7 +992,7 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
         menu.exec(global_pos)
 
     def handle_save_image(self,idx):
-        path, _ = QFileDialog.getSaveFileName(None, "Save Image", "image", "Image (*.png)")
+        path, _ = QFileDialog.getSaveFileName(None, "Save Image", "image.png", "Image (*.png)")
         if path:
             self.profile_canvases[0].axes.figure.savefig(path)
             self.lineEdit.setText(f"✅ 2D Slice saved, {os.path.basename(path)}")
@@ -978,6 +1059,14 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
         
             canvas.draw()
 #######
+    # turn axes on/off
+    def axes_toggled(self, is_checked):
+        if is_checked:
+            self.plotter.add_axes()
+        else:
+            self.plotter.hide_axes()
+        self.plotter.render()
+
     def cmap_changed(self, new_cmpa):
         self.c_map = new_cmpa
         self._redraw_and_render()
@@ -1629,13 +1718,7 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
 
         self.fine_plane, self.m_in, self.m_ax = self.plot_3d(self.grid_points, data_values, self.global_control_pts, self.scalar_title, self.type)
 
-        sbar_args = {
-            "fmt": "%1.2e",          # 2 decimal places in scientific notation (e.g., 2.50e-02)
-            "n_labels": 5,           # Exactly 5 evenly distributed ticks (Min, 3x Mid, Max)
-            "title_font_size": 12,   # 
-            "label_font_size": 12,   # 
-            "shadow": False,         # 
-        }
+        ###
 
         self.mesh = self.plotter.add_mesh(
             self.fine_plane,
@@ -1645,10 +1728,10 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
             smooth_shading=True,
             clim=[self.m_in, self.m_ax],          
             name="nics_slicing_plane",
-            scalar_bar_args=sbar_args
+            scalar_bar_args=self.sargs
         )
-        self.plotter.scalar_bar.GetTitleTextProperty().SetColor(0.5, 0.5, 0.5)
-        self.plotter.scalar_bar.GetLabelTextProperty().SetColor(0.5, 0.5, 0.5)
+        self.plotter.scalar_bar.GetTitleTextProperty().SetColor(self.sb_text_color)
+        self.plotter.scalar_bar.GetLabelTextProperty().SetColor(self.sb_text_color)
         self.plotter.render()
   
         self.plot_2d(self.atm_points, self.atm_types, self.fine_plane, self.scalar_title, self.ax_title)
@@ -1671,13 +1754,7 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
         
         self.fine_plane, self.m_in, self.m_ax, self.scalar_title = self.plot_3d_zz(nics_points, self.tensor_list, self.global_control_pts)
 
-        sbar_args = {
-                    "fmt": "%1.2e",          # 2 decimal places in scientific notation (e.g., 2.50e-02)
-                    "n_labels": 5,           # Exactly 5 evenly distributed ticks (Min, 3x Mid, Max)
-                    "title_font_size": 12,   # 
-                    "label_font_size": 12,   # 
-                    "shadow": False,         # 
-                }
+        ###
         
         self.mesh = self.plotter.add_mesh(
             self.fine_plane,
@@ -1687,10 +1764,10 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
             smooth_shading=True,
             clim=[self.m_in, self.m_ax],          
             name="nics_slicing_plane",
-            scalar_bar_args=sbar_args
+            scalar_bar_args=self.sargs
         )
-        self.plotter.scalar_bar.GetTitleTextProperty().SetColor(0.5, 0.5, 0.5)
-        self.plotter.scalar_bar.GetLabelTextProperty().SetColor(0.5, 0.5, 0.5)
+        self.plotter.scalar_bar.GetTitleTextProperty().SetColor(self.sb_text_color)
+        self.plotter.scalar_bar.GetLabelTextProperty().SetColor(self.sb_text_color)
         self.plotter.render()
 
         self.plot_2d(real_points, real_types, self.fine_plane, scalars=self.scalar_title, ax_title = "Out-of-Plane Shielding Contour (NICS_zz) [ppm]")
@@ -1949,7 +2026,7 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
 # CORE CLIP (%) FUNCTIONALITY & MATHEMATICAL ENGINE:
 # - Purpose: 
 #   The "Core Clip (%)" spinbox provides a surgical filtering mechanic specifically 
-#   designed for Electrostatic Potentials (ESP) and Electron Densities (RHO). Near the 
+#   designed for Electrostatic Potentials (ESP). Near the 
 #   atomic centers, the positive nuclear charge spikes sharply towards infinity, 
 #   completely overwhelming the color gradients of the chemical valence environment.
 #

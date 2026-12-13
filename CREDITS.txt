@@ -33,32 +33,32 @@ CORE QUANTUM CHEMISTRY & DATA:
 
 GRAPHICS & USER INTERFACE:
 ------------------------------------------------------------
-5. PySide6 (GNU LGPL v3)
+7. PySide6, Qt WebEngine (PySide6-Addons) (GNU LGPL v3)
    https://qt.io
 
-6. PyVista & VTK (MIT / BSD License)
+8. PyVista & VTK (MIT / BSD License)
    https://pyvista.org | https://vtk.org
    (Core 3D rendering engine and mesh processing)
 
-7. PyVistaQT (MIT License)
+9. PyVistaQT (MIT License)
    https://github.com
 
-8. Matplotlib (PSF/BSD compatible)
+10. Matplotlib (PSF/BSD compatible)
    https://matplotlib.org
 
-9. imageio-ffmpeg (MIT): Interface and wrapper for FFmpeg binaries.
-
-10.FFmpeg (LGPL v2.1): Cross-platform solution to record, convert
-   and stream audio and video. Bundled via imageio-ffmpeg.
-   (https://ffmpeg.org)
 
 UTILITIES:
 ------------------------------------------------------------
-9. psutil (BSD License)
+11. psutil (BSD License)
    https://github.com
 
-10. Click (BSD License)
-    https://palletsprojects.com
+12. imageio-ffmpeg (MIT): Interface and wrapper for FFmpeg binaries.
+
+13.FFmpeg (LGPL v2.1): Cross-platform solution to record, convert
+   and stream audio and video. Bundled via imageio-ffmpeg.
+   (https://ffmpeg.org)
+
+14. pyperclip (BSD 3-Clause License)
 
 ------------------------------------------------------------
 ## miniconda3 Bundles:

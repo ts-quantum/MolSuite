@@ -1,9 +1,8 @@
-name: mol_suite_env
+name: /home/user/python/MolSuite_env/env
 channels:
   - conda-forge
 dependencies:
   - python=3.12
-  - pyside6
   - pyvista
   - pyvistaqt
   - vtk
@@ -15,8 +14,11 @@ dependencies:
   - pyperclip
   - cclib
   - h5py
-  - imageio
-  - imageio-ffmpeg
-  - ffmpeg
   - pip
   - conda-pack
+  - imageio
+  - ffmpeg
+  - imageio-ffmpeg
+variables:
+  LD_LIBRARY_PATH: /home/user/python/MolSuite_env/env/
+prefix: /home/user/python/MolSuite_env/env

@@ -19,36 +19,41 @@ Even when using the provided conda environment, ensure your host system has the 
 sudo apt update
 sudo apt install libxcb-cursor0 libx11-xcb1 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-xinerama0 libxcb-xkb1 libxkbcommon-x11-0 libdbus-1-3
 
-Installation
+** Installation
 
-1. Download the appropriate archive for your architecture from the Releases page:
-MolSuite_Linux_x86_64.tar.xz (for standard PCs/Intel/AMD)
-MolSuite_Linux_ARM64.tar.xz (for ARM64 devices, e.g., Raspberry Pi, Pinebook, Fedora ARM)
+1. **Download the appropriate archive** for your architecture from the Releases page:
+   * `MolSuite_Linux_x86_64.tar.xz` (for standard PCs: Intel/AMD)
+   * `MolSuite_Linux_ARM64.tar.xz` (for ARM64 devices: Apple Silicon / Asahi Linux, Raspberry Pi, Pinebook, Fedora ARM)
 
-2.Extract the archive:
-tar -xzvf MolSuite_Linux_ARCH.tar.gz
-cd MolSuite_Linux_ARCH
+2. **Extract the archive:**
+   ```bash
+   tar -xJvf MolSuite_Linux_ARCH.tar.xz
+   cd MolSuite_Linux_ARCH
+   ```
 
-3. Run the Setup:
-This script creates desktop shortcuts and registers the apps in your application menu.
-(edit path *.desktop files!!)
-bash setup_all.sh
+3. **Run the Setup:**
+   This script unpacks the bundled Python environment, configures internal paths, and creates desktop shortcuts in your application menu:
+   ```bash
+   bash setup_all.sh
+   ```
 
-Usage
+** Usage
 
-From Desktop: Launch MolVista or OrbVista directly from your application menu (Launcher).
-From Terminal:
+* **From Desktop:** Launch **MolVista** or **OrbVista** directly from your application menu (Launcher).
+* **From Terminal:**
+  ```bash
+  ./MolVista_run
+  ./OrbVista_run
+  ```
+---
 
-./MolVista_run
-./OrbVista_run
-
-Troubleshooting (Remote / Legacy Graphics)
+** Troubleshooting (Remote / Legacy Graphics)
 If you are using a Remote Desktop (VNC/RDP) or encounter graphics issues, you can force software rendering by setting the following variable before launch:
 
 export LIBGL_ALWAYS_SOFTWARE=1
 ./MolVista_run
 
-Alternative Option: Manual Setup (Lightweight Option)
+## Alternative Option: Manual Setup (Lightweight Option)
 If you want to avoid downloading the full pre-packaged bundle (~600 MB), you can perform a 
 manual installation. This approach is much more lightweight as you only download the source 
 files and let Conda/Mamba handle the dependencies locally.

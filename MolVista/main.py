@@ -1,46 +1,87 @@
 import sys, platform
 from pathlib import Path
-import os, re, io
-import pyvista as pv
+import os, re, io, sys
 import shutil
-if platform.system() == "Darwin":
-    os.environ["QT_API"] = "pyside6"
-    import warnings
-    from pyvista import PyVistaDeprecationWarning
-    warnings.filterwarnings("ignore", category=PyVistaDeprecationWarning)
-else:
-    os.environ.update({
-        "QT_QPA_PLATFORM": "xcb",
-        "MESA_DEBUG": "silent",
-        "LIBGL_DEBUG": "quiet",
-        "VTK_SILENT": "1"
-    })
-    # 1. Define the path to the local conda environment (relative to script location)
-    # Assumes 'env' is located in the parent directory of this script
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    env_path = os.path.abspath(os.path.join(script_dir, "..", "env"))
-    # 2. Dynamically locate the Qt plugin directory 
-    # (Paths can vary between 'lib/qt6' and 'lib/qt' depending on architecture/channel)
-    qt_plugin_path = os.path.join(env_path, "lib", "qt6", "plugins")
-    if not os.path.exists(qt_plugin_path):
-        qt_plugin_path = os.path.join(env_path, "lib", "qt", "plugins")
-    # 3. Force the application to use the plugins from the local environment
-    # This prevents conflicts with system-wide Qt installations (especially on Linux)
-    os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = os.path.join(qt_plugin_path, "platforms")
-    os.environ["QT_PLUGIN_PATH"] = qt_plugin_path
-    # 4. Explicitly set the Qt API for PyVista and PySide6
-    # This resolves TypeErrors when mixing different Qt bindings (e.g., PyQt vs PySide)
+
+sys_platform = platform.system()
+
+if sys_platform == "Darwin":
     os.environ["QT_API"] = "pyside6"
     os.environ["PYVISTA_QT_API"] = "pyside6"
-    # 5. Optional: Force X11 (xcb) on Linux to ensure stability across Wayland/X11 sessions
-    os.environ["QT_QPA_PLATFORM"] = "xcb"
-    # allows for rendering of OpenGL in QtWidgets under Linux/X11
-    from PySide6 import QtCore
-    QtCore.QCoreApplication.setAttribute(QtCore.Qt.AA_ShareOpenGLContexts)
-    QtCore.QCoreApplication.setAttribute(QtCore.Qt.AA_UseDesktopOpenGL)
+    import warnings
+    import pyvista as pv
+    from pyvista import PyVistaDeprecationWarning
+    warnings.filterwarnings("ignore", category=PyVistaDeprecationWarning)
+
+elif sys_platform == "Linux":
+    # 1. Define the path to the local conda environment (relative to script location)
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    env_path = os.path.abspath(os.path.join(script_dir, "..", "env"))
+
+    # 2. Locate pip-installed PySide6 Qt directories dynamically
+    py_ver = f"python{sys.version_info.major}.{sys.version_info.minor}"
+    pip_qt_dir = os.path.join(env_path, "lib", py_ver, "site-packages", "PySide6", "Qt")
+    pip_qt_lib = os.path.join(pip_qt_dir, "lib")
+
+    # 3. Ensure bundled PySide6 Qt libraries take precedence over system/conda Qt libs
+    # Must happen BEFORE importing PySide6!
+    if os.path.isdir(pip_qt_lib):
+        current_ld = os.environ.get("LD_LIBRARY_PATH", "")
+        if not current_ld.startswith(pip_qt_lib):
+            os.environ["LD_LIBRARY_PATH"] = f"{pip_qt_lib}:{current_ld}".strip(":")
+            os.execv(sys.executable, [sys.executable] + sys.argv)
+
+    # 4. Dynamically locate the Qt plugin directory
+    qt_plugin_candidates = [
+        os.path.join(pip_qt_dir, "plugins"),
+        os.path.join(env_path, "lib", "qt6", "plugins"),
+        os.path.join(env_path, "lib", "qt", "plugins"),
+    ]
+    qt_plugin_path = next((p for p in qt_plugin_candidates if os.path.exists(p)), "")
+
+    # 5. Configure environment variables for Qt (X11/xcb), PyVista, and silent logging
+    os.environ.update({
+        "QT_QPA_PLATFORM": "xcb",
+        "QT_API": "pyside6",
+        "PYVISTA_QT_API": "pyside6",
+        "MESA_DEBUG": "silent",
+        "LIBGL_DEBUG": "quiet",
+        "VTK_SILENT": "1",
+    })
+
+    if qt_plugin_path:
+        os.environ["QT_PLUGIN_PATH"] = qt_plugin_path
+        os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = os.path.join(qt_plugin_path, "platforms")
+
+    # 6. Configure OpenGL context sharing, Double-Buffering & VSync for Linux/X11
+    from PySide6 import QtCore, QtGui
+    QtCore.QCoreApplication.setAttribute(QtCore.Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
+    QtCore.QCoreApplication.setAttribute(QtCore.Qt.ApplicationAttribute.AA_UseDesktopOpenGL)
+
+    fmt = QtGui.QSurfaceFormat()
+    fmt.setSwapBehavior(QtGui.QSurfaceFormat.SwapBehavior.DoubleBuffer)
+    fmt.setSwapInterval(1)
+    QtGui.QSurfaceFormat.setDefaultFormat(fmt)
+
     import warnings
     import vtk
+    import pyvista as pv
     pv.global_theme.multi_samples = 0
+    vtk.vtkObject.GlobalWarningDisplayOff()
+    vtk.vtkLogger.SetStderrVerbosity(vtk.vtkLogger.VERBOSITY_OFF)
+    pv.global_theme.allow_empty_mesh = True
+    from pyvista import PyVistaDeprecationWarning
+    warnings.filterwarnings("ignore", category=PyVistaDeprecationWarning)
+
+elif sys_platform == "Windows":
+    os.environ.update({
+        "QT_API": "pyside6",
+        "PYVISTA_QT_API": "pyside6",
+        "VTK_SILENT": "1",
+    })
+    import pyvista as pv
+    import warnings
+    import vtk
     vtk.vtkObject.GlobalWarningDisplayOff()
     vtk.vtkLogger.SetStderrVerbosity(vtk.vtkLogger.VERBOSITY_OFF)
     pv.global_theme.allow_empty_mesh = True
@@ -329,6 +370,11 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
         # 1. 3D-Plotter (PyVista/VTK)
         for i, widget in enumerate(self.geo_widgets):
             plt = QtInteractor(widget)
+            # Prevents Qt from deleting the background during re-rendering
+            if sys.platform.startswith("linux"):
+                plt.setAttribute(QtCore.Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
+                plt.setAttribute(QtCore.Qt.WidgetAttribute.WA_NoSystemBackground, True)
+                self.make_plotter_flicker_free(plt)
             plt.set_background("#19135B") # Background
             plt.add_axes()
             if widget.layout() is None:
@@ -684,6 +730,53 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
         self.rmsd_thr = 0.2
         self.fps = 15
         self.qual = 5
+
+    def make_plotter_flicker_free(self, plotter):
+        """Bundles multiple render/update calls within one event cycle into a single frame."""
+        original_render = plotter.render
+        original_add_mesh = plotter.add_mesh
+        original_clear_actors = plotter.clear_actors
+
+        # Bind timer to 'self' (MainWindow) to ensure reliable execution in the Qt event loop
+        render_timer = QtCore.QTimer(self)
+        render_timer.setSingleShot(True)
+        render_timer.setInterval(0)
+
+        def execute_render():
+            plotter.suppress_rendering = False
+            original_render()
+            plotter.update()  # Force QOpenGLWidget buffer swap on Linux/X11
+
+        render_timer.timeout.connect(execute_render)
+
+        def deferred_render(*args, **kwargs):
+            force = kwargs.pop("force", False)
+            # Render synchronously if a video export is active or force=True is passed
+            if force or getattr(plotter, "mwriter", None) is not None:
+                return original_render(*args, **kwargs)
+            if not render_timer.isActive():
+                render_timer.start()
+
+        def deferred_add_mesh(*args, **kwargs):
+            # Immer render=False erzwingen (sowohl live als auch beim Video-Export)
+            kwargs["render"] = False
+            res = original_add_mesh(*args, **kwargs)
+            deferred_render()
+            return res
+
+        def deferred_clear_actors(*args, **kwargs):
+            was_suppressed = plotter.suppress_rendering
+            plotter.suppress_rendering = True
+            try:
+                res = original_clear_actors(*args, **kwargs)
+            finally:
+                plotter.suppress_rendering = was_suppressed
+            deferred_render()
+            return res
+
+        plotter.render = deferred_render
+        plotter.add_mesh = deferred_add_mesh
+        plotter.clear_actors = deferred_clear_actors
 
     def _setup_split_dialog(self):
         self.split_dialog = QMessageBox(self)
@@ -1486,7 +1579,7 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
                 self.log(f"Failed to create {name} template: {str(e)}", "error")
     
     def handle_save_png(self, idx):
-        path, _ = QFileDialog.getSaveFileName(None, "Save Image", "image", "Image (*.png)")
+        path, _ = QFileDialog.getSaveFileName(None, "Save Image", "image.png", "Image (*.png)")
         if path:
             self.geo_plotters[idx].screenshot(path)
             self.log(f"image saved, {os.path.basename(path)}", "success")
@@ -1523,141 +1616,156 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
             self.log(f"Failed to copy image: {str(e)}", "error")
 
     def handle_export_video(self, idx):
-        
-        # load Plugin
+        # Load FFmpeg plugin and point imageio to the bundled binary across all platforms
         try:
             import imageio.plugins.ffmpeg
-        except ImportError:
-            pass
-
-        # set path
-        if platform.system() == "Darwin":
-            try:
-                import imageio_ffmpeg
-                os.environ["IMAGEIO_FFMPEG_EXE"] = imageio_ffmpeg.get_ffmpeg_exe()
-            except Exception:
+            import imageio_ffmpeg
+            os.environ["IMAGEIO_FFMPEG_EXE"] = imageio_ffmpeg.get_ffmpeg_exe()
+        except Exception:
+            if platform.system() == "Darwin":
                 QMessageBox.critical(self, "Export Error", "FFmpeg not found.")
                 return
-    
-        # 1. define target file
-        path, _ = QFileDialog.getSaveFileName(self, "Save Video", "animation.mp4", "Video (*.mp4);;GIF (*.gif)")
-        if not path: return
 
-        # 2. get data
+        # 1. Define target file (use your save_file_dialog wrapper if defined)
+        path, _ = QFileDialog.getSaveFileName(self, "Save Video", "animation.mp4", "Video (*.mp4);;GIF (*.gif)")
+        if not path:
+            return
+
+        # 2. Get data
         name = self.data_attached.get(idx)
         data_ = self.dataset_dict.get(name)
-        if not data_: return
+        if not data_:
+            return
 
         plotter = self.geo_plotters[idx]
         length = len(data_.atom_points)
+        sys_platform = platform.system()
+        is_linux = (sys_platform == "Linux")
 
-        if platform.system() == "Darwin":
-            # 3. Start Movie-Writer 
-            # 'framerate'  (e.g. 15-24 FPS)
+        # 3. Start Movie-Writer
+        if sys_platform == "Darwin":
             plotter.open_movie(path, framerate=self.fps, quality=self.qual, macro_block_size=1)
         else:
-            plotter.render()
+            qual = self.qual
+            if is_linux and self.qual > 8:
+                qual = 8
+                self.log("⚠️ Quality parameter temporarily reduced to '8' for Linux compatibility", "warning")
+
+            # Activate OpenGL context after menu click & render synchronously
+            plotter.render_window.MakeCurrent()
+            plotter.render_window.Render()
             h, w, _ = plotter.image.shape
             w_target, h_target = w // 2 * 2, h // 2 * 2
-            plotter.open_movie(path, framerate=self.fps, 
-                           quality=self.qual, 
-                           macro_block_size=None
-                           #ffmpeg_params=['-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2']
-                        )
+            plotter.open_movie(
+                path,
+                framerate=self.fps,
+                quality=qual,
+                macro_block_size=None,
+            )
+
         # ProgressBar
-        self.progressBar.setFormat("Video Export started... %p%") 
+        self.progressBar.setFormat("Video Export started... %p%")
         self.progressBar.setRange(0, length)
         self.progressBar.show()
         self.cancel_export.show()
-        
-        self.abort_export = False # see self.request_stop_worker from Blender Multi
+        self.abort_export = False
 
         # Block Zoom
         plotter.enable_terrain_style(mouse_wheel_zooms=False)
-        
-        # 4. Iterate through frames
-        for i in range(length):
-            plotter.clear_actors()
 
-            # === THE SYNCHRONOUS SAFTEY NET ===
-            # If the user clicked the abort button, processEvents() caught it,
-            # and we can break the loop instantly!
-            if getattr(self, 'abort_export', False):
-                # 1. Close the movie writer context if PyVista has it open.
-                # This unlocks the file handle in Windows/Linux instantly!
-                if hasattr(plotter, 'mwriter') and plotter.mwriter is not None:
-                    try:
-                        plotter.mwriter.close()
-                    except Exception as e:
-                        print(f"Safe movie closure warning: {e}")
-            
-                # 2. Forcefully delete the half-written MP4 file from disk
-                if path and os.path.exists(path):
-                    try:
-                        os.remove(path)
-                        self.log(f"Unfinished animation file safely deleted: {os.path.basename(path)}", "warning")
-                    except Exception as e:
-                        self.log(f"Could not delete temporary MP4 file: {e}")
-            
-                # 3. Reset GUI
-                self.progressBar.setRange(0, 100)
-                self.progressBar.setValue(0)
-                self.progressBar.hide()
-                self.cancel_export.hide()
-                self.cancel_export.setEnabled(True)
-                self.plot_picked(idx, i)
-                # enable Zoom again
-                plotter.enable_terrain_style(mouse_wheel_zooms=True)
-                
-                self.log("MP4 Export aborted by user.", "warning")
-                return  # Clean exit
-            
-            # draw molecules
-            visual_objects = draw_mol(
-                data_.atom_points[i], 
-                data_.atom_types[i], 
-                self.cpk_colors, 
-                self.cov_radii, 
-                self.default_radius,
-                is_gpaw=data_.is_gpaw
-            )
-            
-            for mesh, args in visual_objects:
-                # IMPORTANT reset_camera=False, to keep camera focus steady
-                plotter.add_mesh(mesh, reset_camera=False, smooth_shading=True, **args)
-            
-            if platform.system() == "Darwin":
-                # capture picture
-                plotter.write_frame()
-            else:
-                current_img = plotter.image
-                current_img = current_img[:h_target, :w_target]
-                plotter.mwriter.append_data(current_img)
-            
-            #energy profile update
-            y = data_.energies[i]
-            x = i
-            self.update_point(x,y,idx)
-            # GUI Update
-            self.progressBar.setValue(i + 1)
-            QtWidgets.QApplication.processEvents()
+        if is_linux:
+            plotter.setUpdatesEnabled(False)
+
+        try:
+            # 4. Iterate through frames
+            for i in range(length):
+                if is_linux:
+                    plotter.suppress_rendering = True
+                try:
+                    plotter.clear_actors()
+
+                    # === THE SYNCHRONOUS SAFETY NET ===
+                    if getattr(self, 'abort_export', False):
+                        if hasattr(plotter, 'mwriter') and plotter.mwriter is not None:
+                            try:
+                                plotter.mwriter.close()
+                            except Exception as e:
+                                print(f"Safe movie closure warning: {e}")
+
+                        if path and os.path.exists(path):
+                            try:
+                                os.remove(path)
+                                self.log(f"Unfinished animation file safely deleted: {os.path.basename(path)}", "warning")
+                            except Exception as e:
+                                self.log(f"Could not delete temporary MP4 file: {e}")
+
+                        self.progressBar.setRange(0, 100)
+                        self.progressBar.setValue(0)
+                        self.progressBar.hide()
+                        self.cancel_export.hide()
+                        self.cancel_export.setEnabled(True)
+                        self.plot_picked(idx, i)
+                        plotter.enable_terrain_style(mouse_wheel_zooms=True)
+                        self.log("MP4 Export aborted by user.", "warning")
+                        return
+
+                    # Draw molecules
+                    visual_objects = draw_mol(
+                        data_.atom_points[i],
+                        data_.atom_types[i],
+                        self.cpk_colors,
+                        self.cov_radii,
+                        self.default_radius,
+                        is_gpaw=data_.is_gpaw
+                    )
+
+                    for mesh, args in visual_objects:
+                        plotter.add_mesh(
+                            mesh,
+                            reset_camera=False,
+                            smooth_shading=True,
+                            render=not is_linux,
+                            **args
+                        )
+                finally:
+                    if is_linux:
+                        plotter.suppress_rendering = False
+
+                if sys_platform == "Darwin":
+                    plotter.write_frame()
+                else:
+                    plotter.render_window.MakeCurrent()
+                    plotter.render_window.Render()
+                    current_img = plotter.image
+                    current_img = current_img[:h_target, :w_target]
+                    plotter.mwriter.append_data(current_img)
+
+                # Energy profile update
+                y = data_.energies[i]
+                x = i
+                self.update_point(x, y, idx)
+
+                # GUI Update
+                self.progressBar.setValue(i + 1)
+                QtWidgets.QApplication.processEvents()
+
+        finally:
+            if is_linux:
+                plotter.setUpdatesEnabled(True)
+                plotter.update()
 
         # 5. Finish
-        
-        # enable Zoom again
         plotter.enable_terrain_style(mouse_wheel_zooms=True)
 
         try:
-            # if mwriter is directly available (Standard )
             if hasattr(plotter, 'mwriter') and plotter.mwriter:
                 plotter.mwriter.close()
             else:
-                # Fallback for QtInteractor
-                plotter.close() # closes Movie-Stream and the internal window
-                # plotter still needed
-                plotter.render() 
+                plotter.close()
+                plotter.render()
         except Exception as e:
             self.log(f"error: {e}", "error")
+
         self.progressBar.hide()
         self.cancel_export.hide()
         self.log(f"video export complete, {os.path.basename(path)}", "success")
@@ -1859,12 +1967,12 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
 
 
         if action == save_png:
-            path, _ = QFileDialog.getSaveFileName(None, "Save Image", "image", "Image (*.png)")
+            path, _ = QFileDialog.getSaveFileName(None, "Save Image", "image.png", "Image (*.png)")
             if path:
                 self.profile_canvases[canvas_idx].axes.figure.savefig(path)
                 self.log(f"Image saved to {os.path.basename(path)}", "success")
         if action == save_txt:
-            path, _ = QFileDialog.getSaveFileName(None, "Save Data", "text", "text (*.txt)")
+            path, _ = QFileDialog.getSaveFileName(None, "Save Data", "text.txt", "text (*.txt)")
             if path:
                 obj = self.data_attached[canvas_idx]
                 data_ = self.dataset_dict.get(obj)

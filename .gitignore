@@ -6,6 +6,7 @@ env
 
 #tar.xz files
 **/*.tar.xz
+**/*.tar.gz
 
 #.DS_Store
 **/.DS_Storess

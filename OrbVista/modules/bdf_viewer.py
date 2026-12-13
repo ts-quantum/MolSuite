@@ -1,11 +1,9 @@
-from PySide6 import QtWidgets, QtCore, QtGui
-from PySide6.QtWidgets import QFileDialog, QColorDialog, QMessageBox, QMenu
-from pyvistaqt import QtInteractor 
-from PySide6.QtCore import (QStringListModel, Qt, QEvent,
-                             QCoreApplication, QPointF)
-from PySide6.QtGui import QColor, QCursor, QMouseEvent, QEnterEvent, QPointingDevice
-import time, os, platform
+import time
+import os
+import platform
+import sys
 from pathlib import Path
+
 import numpy as np
 import vtk
 import pyvista as pv
@@ -13,6 +11,12 @@ import matplotlib
 matplotlib.use('QtAgg')
 from matplotlib import colormaps
 import matplotlib.pyplot as plt
+
+from PySide6 import QtWidgets, QtCore, QtGui
+from PySide6.QtWidgets import QFileDialog, QColorDialog, QMessageBox, QMenu, QApplication, QWidget
+from PySide6.QtCore import QStringListModel, Qt, QEvent, QCoreApplication, QPointF
+from PySide6.QtGui import QColor, QCursor, QMouseEvent, QEnterEvent, QPointingDevice
+from pyvistaqt import QtInteractor
 
 from modules.draw import (draw_mol, ColormapDelegate, cpk_colors, cov_radii, default_radius)
 from modules.nics import plot_nics_data, plot_tensor
@@ -30,8 +34,13 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
 
         # 2. Create PyVista Plotter 
         self.plotter = QtInteractor(self.plot_widget) 
+        if sys.platform.startswith("linux"):
+            self.plotter.setAttribute(QtCore.Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
+            self.plotter.setAttribute(QtCore.Qt.WidgetAttribute.WA_NoSystemBackground, True)
+            self.make_plotter_flicker_free(self.plotter)
         self.plotter.set_background("#19135BED")
         self.plotter.theme.font.color = "#888888"
+        self.sb_text_color = (0.5, 0.5, 0.5)
         self.plotter.add_axes()
         
         self.plotter.enable_ssao(radius=0.5, bias=0.01) # soft shadows
@@ -93,10 +102,10 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         self.spin_opacity.setValue(self.opacity*100)
         self.spin_opacity.valueChanged.connect(self.opacity_changed)
         # Metallic and Roughness
-        self.metallic = 0.1
+        self.metallic = 0.0
         self.spin_metallic.setValue(self.metallic)
         self.spin_metallic.valueChanged.connect(self.metallic_changed)
-        self.roughness = 0.1
+        self.roughness = 0.0
         self.spin_roughness.setValue(self.roughness)
         self.spin_roughness.valueChanged.connect(self.roughness_changed)
         # Video Quality
@@ -142,9 +151,11 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         #
         self.tensor_scaling.valueChanged.connect(self.tensor_scaling_changed)
         #
-        self.autoscale.setChecked(True)
+        
         self.show_scalebar.setChecked(True)
         self.autoscale.toggled.connect(self.autoscale_toggled)
+        self.autoscale.setChecked(False)
+        self.autoscale.setChecked(True) 
         self.show_axes.setChecked(True)
         self.show_axes.toggled.connect(self.axes_toggled)
         self.c_min.editingFinished.connect(self.clim_changed)
@@ -171,6 +182,65 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
 
         self.file_select(self.list_model.index(0, 0))
 
+        # reset font and stylesheet for groupBoxes and all widgets within
+        default_font = QApplication.font()
+        self.groupBox.setStyleSheet("")
+        self.groupBox.setFont(default_font)
+        for box in {self.groupBox, self.surf_box, self.nics_box, self.cmap_box}:
+            box.setStyleSheet("")
+            box.setFont(default_font)
+            for child in box.findChildren(QWidget):
+                child.setStyleSheet("")
+                child.setFont(default_font)
+
+    def make_plotter_flicker_free(self, plotter):
+        """Bundles multiple render/update calls within one event cycle into a single frame."""
+        original_render = plotter.render
+        original_add_mesh = plotter.add_mesh
+        original_clear_actors = plotter.clear_actors
+
+        # Bind timer to 'self' (MainWindow) to ensure reliable execution in the Qt event loop
+        render_timer = QtCore.QTimer(self)
+        render_timer.setSingleShot(True)
+        render_timer.setInterval(0)
+
+        def execute_render():
+            plotter.suppress_rendering = False
+            original_render()
+            plotter.update()  # Force QOpenGLWidget buffer swap on Linux/X11
+
+        render_timer.timeout.connect(execute_render)
+
+        def deferred_render(*args, **kwargs):
+            force = kwargs.pop("force", False)
+            # Render synchronously if a video export is active or force=True is passed
+            if force or getattr(plotter, "mwriter", None) is not None:
+                return original_render(*args, **kwargs)
+            if not render_timer.isActive():
+                render_timer.start()
+
+        def deferred_add_mesh(*args, **kwargs):
+            # Immer render=False erzwingen (sowohl live als auch beim Video-Export)
+            kwargs["render"] = False
+            res = original_add_mesh(*args, **kwargs)
+            deferred_render()
+            return res
+
+        def deferred_clear_actors(*args, **kwargs):
+            was_suppressed = plotter.suppress_rendering
+            plotter.suppress_rendering = True
+            try:
+                res = original_clear_actors(*args, **kwargs)
+            finally:
+                plotter.suppress_rendering = was_suppressed
+            deferred_render()
+            return res
+
+        plotter.render = deferred_render
+        plotter.add_mesh = deferred_add_mesh
+        plotter.clear_actors = deferred_clear_actors
+    
+    # BDF Reader
     @staticmethod
     def _unpack_mesh(packed, scalar_name="Scalar"):
         if not packed:
@@ -198,6 +268,7 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
             v_max=float(self.c_max.text())
             self.min = v_min
             self.max = v_max
+        use_pbr = (self.metallic > 0.0) or (self.roughness > 0.0)
         mesh_args = {
             "mesh":esp_mesh,
             "scalars":act_scalars,
@@ -206,10 +277,17 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
             "opacity":self.opacity,
             "smooth_shading":True,
             "split_sharp_edges":True,
-            "pbr":True,            # activate Physically Based Rendering
+            "pbr": use_pbr,                     # activate Physically Based Rendering
             "metallic":self.metallic,        # Metallic
-            "roughness":self.roughness,       # Gloss-factor (0.0=glossy, 1.0=matte)
+            "roughness":self.roughness,      # Gloss-factor (0.0=glossy, 1.0=matte)
             }
+        if use_pbr:
+            mesh_args["ambient"] = 0.0
+            mesh_args["diffuse"] = 1.0
+ 
+        for light in self.plotter.renderer.lights:
+            light.intensity = 0.6 if use_pbr else 0.5
+
         self.sargs["title"] = scalar_title
         self.sargs["title_font_size"] = 12
         self.sargs["label_font_size"] = 12
@@ -254,20 +332,34 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
                 actor.prop.opacity = self.opacity
         self.plotter.render()
 
-    def metallic_changed(self, value): # metallic
-        self.metallic = value 
-        self.mesh_args['metallic'] = self.metallic
-        for actor in self.plotter.renderer.actors.values():
-            if getattr(actor, '_is_surface', False) and hasattr(actor, 'prop'):
-                actor.prop.metallic = self.metallic
-        self.plotter.render()
+    def metallic_changed(self, value):
+        self.metallic = value
+        self._apply_pbr_props()
 
-    def roughness_changed(self, value): # roughness
-        self.roughness = value 
+    def roughness_changed(self, value):
+        self.roughness = value
+        self._apply_pbr_props()
+
+    def _apply_pbr_props(self):
+        use_pbr = (self.metallic > 0.0) or (self.roughness > 0.0)
+        self.mesh_args['metallic'] = self.metallic
         self.mesh_args['roughness'] = self.roughness
+        self.mesh_args['pbr'] = use_pbr
+        if use_pbr:
+            self.mesh_args["ambient"] = 0.0
+            self.mesh_args["diffuse"] = 1.0
+
+        for light in self.plotter.renderer.lights:
+            light.intensity = 0.6 if use_pbr else 0.5
+
         for actor in self.plotter.renderer.actors.values():
             if getattr(actor, '_is_surface', False) and hasattr(actor, 'prop'):
+                actor.prop.interpolation = 'pbr' if use_pbr else 'phong'
+                actor.prop.metallic = self.metallic
                 actor.prop.roughness = self.roughness
+                if use_pbr:
+                    actor.prop.ambient = 0.0
+                    actor.prop.diffuse = 1.0
         self.plotter.render()
 
     def autoscale_toggled(self, is_checked):
@@ -313,8 +405,8 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
                 self.plotter.remove_scalar_bar()
             else:
                 self.plotter.add_scalar_bar(mapper=self.ESP_mesh.mapper, **self.sargs)
-                self.plotter.scalar_bar.GetTitleTextProperty().SetColor(0.5, 0.5, 0.5)
-                self.plotter.scalar_bar.GetLabelTextProperty().SetColor(0.5, 0.5, 0.5)
+                self.plotter.scalar_bar.GetTitleTextProperty().SetColor(self.sb_text_color)
+                self.plotter.scalar_bar.GetLabelTextProperty().SetColor(self.sb_text_color)
             self.plotter.render()
         except:
             None
@@ -389,8 +481,11 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         )
         action_map = {} 
         # SECTION 1: Orbital properties (Injected if an orbital layer is pierced)
+
         if is_orbital_hit:
             action_map[menu.addAction("🔮 Change Orbital Color")] = lambda: self._change_orbital_color(picked_actor)
+        if len(self.plotter.scalar_bars) > 0:
+            action_map[menu.addAction("🖍️ Change Colorbar Font Color")] = lambda: self._change_cb_font()
         action_map[menu.addAction("🎨 Change Background Color")] = self._change_background_color
         action_map[menu.addAction("💾 Save PNG Image")] = lambda: self.save_image()
         action_map[menu.addAction("🖼️ Copy Image")] = lambda: self.copy_image()
@@ -482,6 +577,22 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         # Trigger an immediate graphical update pass
         self.plotter.render()
 
+    def _change_cb_font(self):
+        initial_color = QColor.fromRgbF(*self.sb_text_color)
+        color = QColorDialog.getColor(initial_color, self, "Select ScalarBar Text Color")
+        if not color.isValid():
+            return
+        self.sb_text_color = color.getRgbF()[:3]
+
+        for title in list(self.plotter.scalar_bars.keys()):
+            self.plotter.remove_scalar_bar(title)
+
+        if self.show_scalebar.isChecked():
+            self.plotter.add_scalar_bar(mapper=self.ESP_mesh.mapper, **self.sargs)
+            # set the color of the scalar bar title and labels to a custom color
+            self.plotter.scalar_bar.GetTitleTextProperty().SetColor(self.sb_text_color)
+            self.plotter.scalar_bar.GetLabelTextProperty().SetColor(self.sb_text_color)
+            
     def _open_color_dialog(self, initial_color, title, target_type, actor=None):
         """Central method for opening the non-modal dialog."""
         self._color_target = {"type": target_type, "actor": actor}
@@ -529,8 +640,8 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
             actor = self._color_target["actor"]
             actor.GetProperty().SetColor(new_rgb)
             idx = getattr(actor, "_orbital_index", None)
-            if idx == 0: self.color_pos = new_hex
-            elif idx == 1: self.color_neg = new_hex
+            if idx == 0: self.color_pos = new_rgb
+            elif idx == 1: self.color_neg = new_rgb
             try:
                 actor.GetMapper().GetInput().field_data["chosen_color"] = [new_hex]
             except: pass
@@ -616,14 +727,17 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         if mode == 'bld':
             header = "Export Blender *.glb"
             fname = "blender (*.glb)"
+            ext = '.glb'
         elif mode == 'pov':
             header = "Export POVRay *.inc"
             fname = "POVRay (*.inc)"
+            ext = '.inc'
         elif mode == 'mp4':
             header = "Export Video *.mp4"
             fname = "mp4 (*.mp4)"
+            ext = '.mp4'
         filename, _ = QFileDialog.getSaveFileName(
-                    None, header, f"{f_name}", fname
+                    None, header, f"{f_name}{ext}", fname
                     )
         if not filename: 
             return
@@ -766,8 +880,8 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
 
                     elif self.data_.bdf_type in {'mo', 'spin'}:
                         surf_entry = self.data_.surfaces[i]
-                        m1 = self.unpack_mesh(surf_entry["pos"])
-                        m2 = self.unpack_mesh(surf_entry["neg"])
+                        m1 = self._unpack_mesh(surf_entry["pos"])
+                        m2 = self._unpack_mesh(surf_entry["neg"])
                         pl.add_mesh(m1, name=f"orb_pos_{i:03d}", color=self.color_pos)
                         pl.add_mesh(m2, name=f"orb_neg_{i:03d}", color=self.color_neg)
                         pl.add_mesh(pv.PolyData([0.0, 0.0, 0.0]), name=f"esp{i:03d}")
@@ -806,7 +920,7 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
                 self.abort.setVisible(False)
                 pl.close()
                 pl.deep_clean()
-            
+        
         elif mode == 'pov':
             obj_name = path_obj.stem  # Descriptive name for the array inside the .inc code
         
@@ -827,6 +941,7 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
                     cmap = self.color
                     v_min_final=self.min
                     v_max_final=self.max
+
                 if self.data_.bdf_type == "mo":
                     self.header_mo(self.color_pos, self.color_neg, filename, obj_name, length, self.opacity)
                 elif self.data_.bdf_type == "esp":
@@ -920,119 +1035,138 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
                 plotter.deep_clean()
 
         elif mode == 'mp4':
-            # load Plugin
+            # 1. Load imageio ffmpeg plugin
             try:
                 import imageio.plugins.ffmpeg
             except ImportError:
                 pass
 
-            # set path
-            if platform.system() == "Darwin":
-                try:
-                    import imageio_ffmpeg
-                    os.environ["IMAGEIO_FFMPEG_EXE"] = imageio_ffmpeg.get_ffmpeg_exe()
-                except Exception:
-                    QMessageBox.critical(self, "Export Error", "FFmpeg not found.")
+            # 2. Point imageio to bundled ffmpeg binary (critical for macOS & Windows)
+            try:
+                import imageio_ffmpeg
+                os.environ["IMAGEIO_FFMPEG_EXE"] = imageio_ffmpeg.get_ffmpeg_exe()
+            except Exception:
+                if platform.system() in ("Darwin", "Windows"):
+                    QMessageBox.critical(self, "Export Error", "Bundled FFmpeg binary not found.")
                     return
 
             plotter = self.plotter
             fps = self.spin_fps.value()
             qual = self.spin_quality.value()
+            sys_platform = platform.system()
+            is_linux = (sys_platform == "Linux")
+            msg = ""
 
-            if platform.system() == "Darwin":
-                # 3. Start Movie-Writer 
-                # 'framerate'  (e.g. 15-24 FPS)
+            if is_linux and qual > 8:
+                qual = 8
+                msg = " (quality capped at 8 for Linux compatibility)"
+                self.lineEdit.setText("⚠️ Quality parameter reduced to '8' for Linux compatibility")
+
+            if sys_platform == "Darwin":
+                # 3. Start Movie-Writer on macOS
                 plotter.open_movie(filename, framerate=fps, quality=qual, macro_block_size=1)
             else:
-                plotter.render()
+                # Activate OpenGL context & render synchronously before reading image dimensions
+                plotter.render_window.MakeCurrent()
+                plotter.render_window.Render()
                 h, w, _ = plotter.image.shape
                 w_target, h_target = w // 2 * 2, h // 2 * 2
-                plotter.open_movie(filename, framerate=fps, 
-                                quality=qual, 
-                                macro_block_size=None
-                                #ffmpeg_params=['-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2']
-                            )
+                plotter.open_movie(
+                    filename,
+                    framerate=fps,
+                    quality=qual,
+                    macro_block_size=None,
+                )
+
             # ProgressBar
             self.progressBar.setVisible(True)
             self.abort.setVisible(True)
-            self.progressBar.setFormat("Video Export started... %p%") 
+            self.progressBar.setFormat("Video Export started... %p%")
             self.progressBar.setRange(0, length)
 
             self.autoscale.setChecked(False)
+            self._is_exporting = True
 
-            self._is_exporting = True  # Flag to indicate that an export is in progress (used in step_select to prevent GUI updates during export)
+            if is_linux:
+                plotter.setUpdatesEnabled(False)
 
-            # 4. Iterate through frames
-            for i in range(length):
-                plotter.clear_actors()
+            try:
+                # 4. Iterate through frames
+                for i in range(length):
+                    if is_linux:
+                        plotter.suppress_rendering = True
 
-                # === THE SYNCHRONOUS SAFTEY NET ===
-                # If the user clicked the abort button, processEvents() caught it,
-                # and we can break the loop instantly!
-                if getattr(self, 'abort_export', False):
-                    # 1. Close the movie writer context if PyVista has it open.
-                    # This unlocks the file handle in Windows/Linux instantly!
-                    if hasattr(self.plotter, 'mwriter') and self.plotter.mwriter is not None:
-                        try:
-                            self.plotter.close_movie()
-                        except Exception as e:
-                            self.lineEdit.setText(f"❌ Safe movie closure warning: {e}")
+                    try:
+                        plotter.clear_actors()
 
-                    # 2. Forcefully delete the half-written MP4 file from disk
-                    if filename and os.path.exists(filename):
-                        try:
-                            os.remove(filename)
-                            self.lineEdit.setText(f"⚠️ MP4 Export aborted. Unfinished animation file safely deleted: {os.path.basename(filename)}")
-                        except Exception as e:
-                            self.lineEdit.setText(f"⚠️ MP4 Export aborted. Could not delete temporary MP4 file: {e}")
+                        # === THE SYNCHRONOUS SAFETY NET ===
+                        if getattr(self, 'abort_export', False):
+                            if hasattr(plotter, 'mwriter') and plotter.mwriter is not None:
+                                try:
+                                    plotter.mwriter.close()
+                                except Exception as e:
+                                    self.lineEdit.setText(f"❌ Safe movie closure warning: {e}")
 
-                    # 3. Reset GUI
-                    self.progressBar.setRange(0, 100)
-                    self.progressBar.setValue(0)
-                    self.progressBar.setVisible(False)
-                    self.abort.setVisible(False)
-                    self._redraw_and_render(self.data_)
-                    return  # Clean exit
+                            if filename and os.path.exists(filename):
+                                try:
+                                    os.remove(filename)
+                                    self.lineEdit.setText(f"⚠️ MP4 Export aborted. Unfinished animation file safely deleted: {os.path.basename(filename)}")
+                                except Exception as e:
+                                    self.lineEdit.setText(f"⚠️ MP4 Export aborted. Could not delete temporary MP4 file: {e}")
 
-                self.id = i
+                            self.progressBar.setRange(0, 100)
+                            self.progressBar.setValue(0)
+                            self.progressBar.setVisible(False)
+                            self.abort.setVisible(False)
+                            self._redraw_and_render(self.data_)
+                            return
 
-                # Update the step_view to reflect the current frame in the GUI
-                idx = self.step_model.index(i, 0)
-                self.step_view.setCurrentIndex(idx)
-                self.step_view.scrollTo(idx)
+                        self.id = i
 
-                self.plot(reset=False)
+                        # Update the step_view to reflect the current frame in the GUI
+                        idx = self.step_model.index(i, 0)
+                        self.step_view.setCurrentIndex(idx)
+                        self.step_view.scrollTo(idx)
 
-                if platform.system() == "Darwin":
-                    # capture picture
-                    plotter.write_frame()
-                else:
-                    current_img = plotter.image
-                    current_img = current_img[:h_target, :w_target]
-                    plotter.mwriter.append_data(current_img)
+                        # Calls your existing plot method untouched!
+                        self.plot(reset=False)
+                    finally:
+                        if is_linux:
+                            plotter.suppress_rendering = False
 
-                # GUI Update
-                self.progressBar.setValue(i + 1)
-                QtWidgets.QApplication.processEvents()
+                    if sys_platform == "Darwin":
+                        plotter.write_frame()
+                    else:
+                        plotter.render_window.MakeCurrent()
+                        plotter.render_window.Render()
+                        current_img = plotter.image
+                        current_img = current_img[:h_target, :w_target]
+                        plotter.mwriter.append_data(current_img)
+
+                    # GUI Update
+                    self.progressBar.setValue(i + 1)
+                    QtWidgets.QApplication.processEvents()
+
+            finally:
+                self._is_exporting = False
+                if is_linux:
+                    plotter.setUpdatesEnabled(True)
+                    plotter.update()
 
             # 5. Finish
             try:
-                # if mwriter is directly available (Standard )
                 if hasattr(plotter, 'mwriter') and plotter.mwriter:
                     plotter.mwriter.close()
                 else:
-                    # Fallback for QtInteractor
-                    plotter.close() # closes Movie-Stream and the internal window
-                    # plotter still needed
-                    plotter.render() 
-                self.lineEdit.setText("✅ MP4 Export completed.")
+                    plotter.close()
+                    plotter.render()
+                self.lineEdit.setText(f"✅ MP4 Export completed.{msg}")
             except Exception as e:
                 self.lineEdit.setText(f"❌ Error during MP4 Export: {e}")
 
             self.progressBar.setVisible(False)
             self.abort.setVisible(False)
             self._redraw_and_render(self.data_)
-            self._is_exporting = False  # Reset the export flag
 
     def abort_clicked(self):
         self.abort_export = True
@@ -1043,6 +1177,9 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
             return
 
         # init
+        self.plotter.set_background("#19135BED")
+        self.sb_text_color = (0.5, 0.5, 0.5)
+        
         self.nics_box.setVisible(False)
         self.cmap_box.setVisible(False)
         self.tensor_scaling.setVisible(False)
@@ -1170,16 +1307,23 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
                 self.current_mode = "esp"
 
         elif self.data_.bdf_type in {'mo', 'spin'}:
-            
+
+            use_pbr = (self.metallic > 0.0) or (self.roughness > 0.0)
             self.mesh_args={
                 "smooth_shading":True,
                 "split_sharp_edges":True,
                 "opacity":self.opacity, 
-                "pbr":True,            # activate PBR 
+                "pbr":use_pbr,                   # activate PBR 
                 "metallic":self.metallic,        # Metallic
-                "roughness":self.roughness,       # Gloss-factor
+                "roughness":self.roughness,      # Gloss-factor
                 "smooth_shading":True
             }
+            if use_pbr:
+                self.mesh_args["ambient"] = 0.0
+                self.mesh_args["diffuse"] = 1.0
+
+            for light in self.plotter.renderer.lights:
+                light.intensity = 0.51 if use_pbr else 0.5
 
             surf_entry = self.data_.surfaces[self.id]
 
@@ -1288,9 +1432,9 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
             # 4. Freshly mount the scalar bar ONLY if the checkbox is actively checked
             if self.show_scalebar.isChecked():
                 self.plotter.add_scalar_bar(mapper=self.ESP_mesh.mapper, **self.sargs)
-                # set the color of the scalar bar title and labels to a neutral gray for better visibility
-                self.plotter.scalar_bar.GetTitleTextProperty().SetColor(0.5, 0.5, 0.5)
-                self.plotter.scalar_bar.GetLabelTextProperty().SetColor(0.5, 0.5, 0.5)
+                # set the color of the scalar bar title and labels to a custom color
+                self.plotter.scalar_bar.GetTitleTextProperty().SetColor(self.sb_text_color)
+                self.plotter.scalar_bar.GetLabelTextProperty().SetColor(self.sb_text_color)
 
         if 'saved_cpos' in locals() and saved_cpos is not None:
             try: 
@@ -1305,6 +1449,20 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
 
 ##### POV Export
     def header_mo(self, rgb_pos,rgb_neg,o_file, obj_name, length,trans):
+        if isinstance(rgb_pos, str):
+            # QColor supports 6-digit (#RRGGBB) and 8-digit (#RRGGBBAA) hex strings directly!
+            # Caution: Qt interprets 8-digit hex as #AARRGGBB, whereas PyVista/CSS uses #RRGGBBAA:
+            hex_pos = rgb_pos[:7] if len(rgb_pos) == 9 else rgb_pos
+            rgb_pos = QColor(hex_pos).getRgbF()[:3]
+        else:
+            rgb_pos = rgb_pos
+
+        if isinstance(rgb_neg, str):
+            hex_neg = rgb_neg[:7] if len(rgb_neg) == 9 else rgb_neg
+            rgb_neg = QColor(hex_neg).getRgbF()[:3]
+        else:
+            rgb_neg = rgb_neg
+
         with open(o_file, 'w') as f:
             f.write(f"""\
 // ---- created with OrbVista by Dr. Tobias Schulz
@@ -1780,7 +1938,7 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         
         blender_script = f"""# created with OrbVista by Dr. Tobias Schulz
 # ==============================================================================
-# USER GUIDE for BatchMol Blender Animation (One File Mode)
+# USER GUIDE for OrbVista Blender Animation (One File Mode)
 # ==============================================================================
 # Note: before running this script: adapt "Metallic", "Alpha", "Roughness" and
 #       "Emission" in Section 3 (B) under "if bsdf..." to your liking
@@ -1904,7 +2062,7 @@ print(f"Hybrid ESP Setup complete. Alpha and Emission applied to {{len(all_objs)
     def generate_blender_script_one(self, script_path):
         blender_script = f"""# created with OrbVista by Dr. Tobias Schulz
 # ==============================================================================
-# USER GUIDE for BatchMol Blender Animation (One File Mode)
+# USER GUIDE for OrbVista Blender Animation (One File Mode)
 # ==============================================================================
 # (A) Run this Script within Blender
 #

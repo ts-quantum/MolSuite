@@ -1,9 +1,14 @@
 #!/bin/bash
 HERE="$(dirname "$(readlink -f "$0")")"
-# shared environment folder
+
+# get python version in ./env
+PY_LIB_DIR=$(find "$HERE/env/lib" -maxdepth 1 -type d -name "python3.*" | head -n 1)
+QT_LIB_DIR="$PY_LIB_DIR/site-packages/PySide6/Qt/lib"
+
 export PATH="$HERE/env/bin:$PATH"
-export LD_LIBRARY_PATH="$HERE/env/lib:$LD_LIBRARY_PATH"
+
+export LD_LIBRARY_PATH="$QT_LIB_DIR:$HERE/env/lib:$LD_LIBRARY_PATH"
 export PYTHONHOME="$HERE/env"
 
-# start main.py in MolVista folder
+# start application
 "$HERE/env/bin/python3" "$HERE/MolVista/main.py" "$@"

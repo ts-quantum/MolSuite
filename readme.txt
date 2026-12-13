@@ -32,14 +32,18 @@ sudo apt install libxcb-cursor0 libx11-xcb1 libxcb-icccm4 libxcb-image0 libxcb-k
    ```
 
 3. **Run the Setup:**
-   This script unpacks the bundled Python environment, configures internal paths, and creates desktop shortcuts in your application menu:
+   (Optional) Open setup_all.sh and adjust BIN_DIR if your system uses a non-standard path for application menu entries 
+   (default is "/usr/share/applications").Then run the setup script to unpack the bundled Python environment, configure internal paths, 
+   and register both apps in your application menu:
    ```bash
    bash setup_all.sh
    ```
 
 ** Usage
 
-* **From Desktop:** Launch **MolVista** or **OrbVista** directly from your application menu (Launcher).
+* From Application Menu: Launch MolVista or OrbVista directly from your desktop environment's application menu / launcher (optional: 
+pin or add a desktop shortcut from there).
+(optional: create desktop shortcuts)
 * **From Terminal:**
   ```bash
   ./MolVista_run

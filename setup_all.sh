@@ -2,8 +2,8 @@
 # MoleculeSuite Installer (MolVista & OrbVista)
 
 APP_DIR="$(cd "$(dirname "$0")" && pwd)"
-BIN_DIR="$HOME/.local/share/applications"
-#BIN_DIR="/usr/share/applications"
+#BIN_DIR="$HOME/.local/share/applications"
+BIN_DIR="/usr/share/applications"
 
 echo "Setting up MoleculeSuite in $APP_DIR..."
 

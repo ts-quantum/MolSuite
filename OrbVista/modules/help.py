@@ -3,7 +3,7 @@ import sys
 import subprocess
 from pathlib import Path
 
-from PySide6.QtWidgets import QDialog, QVBoxLayout, QMessageBox
+from PySide6.QtWidgets import QDialog, QVBoxLayout, QMessageBox, QTextEdit
 from PySide6.QtCore import QUrl
 
 # Load WebEngine modules only on macOS and Windows

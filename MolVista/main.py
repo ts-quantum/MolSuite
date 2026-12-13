@@ -1765,6 +1765,8 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
                 plotter.render()
         except Exception as e:
             self.log(f"error: {e}", "error")
+        finally:
+                plotter.mwriter = None
 
         self.progressBar.hide()
         self.cancel_export.hide()

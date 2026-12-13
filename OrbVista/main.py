@@ -8123,6 +8123,8 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                 self.lineEdit.setText("✅ MP4 Export completed.")
             except Exception as e:
                 self.lineEdit.setText(f"❌ Error during MP4 Export: {e}")
+            finally:
+                plotter.mwriter = None
 
             self.progressBar.setVisible(False)
             self.abort.setVisible(False)

@@ -1163,6 +1163,8 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
                 self.lineEdit.setText(f"✅ MP4 Export completed.{msg}")
             except Exception as e:
                 self.lineEdit.setText(f"❌ Error during MP4 Export: {e}")
+            finally:
+                plotter.mwriter = None
 
             self.progressBar.setVisible(False)
             self.abort.setVisible(False)

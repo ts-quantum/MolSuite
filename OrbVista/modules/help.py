@@ -1,21 +1,12 @@
-import os, sys, subprocess
-from PySide6.QtWidgets import QDialog, QVBoxLayout, QTextEdit
-
-if not sys.platform.startswith("linux"):
-    from PySide6.QtWebEngineWidgets import QWebEngineView
-
-from PySide6.QtCore import QUrl
-
-os.environ["QT_LOGGING_RULES"] = "*.warning=false"
-
 import os
 import sys
-import webbrowser
+import subprocess
 from pathlib import Path
+
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QMessageBox
 from PySide6.QtCore import QUrl
 
-# WebEngine-Module nur unter macOS / Windows laden
+# Load WebEngine modules only on macOS and Windows
 if not sys.platform.startswith("linux"):
     from PySide6.QtWebEngineWidgets import QWebEngineView
     from PySide6.QtWebEngineCore import QWebEngineSettings
@@ -27,16 +18,16 @@ class HelpWindow(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
 
-        # determine path to index.html (all OS)
-        aktueller_ordner = os.path.dirname(os.path.abspath(__file__))
-        manual_ordner = os.path.join(aktueller_ordner, "manual")
-        self.startseiten_pfad = os.path.abspath(os.path.join(manual_ordner, "index.html"))
+        # Determine path to index.html across all platforms
+        current_dir = os.path.dirname(os.path.abspath(__file__))
+        manual_dir = os.path.join(current_dir, "manual")
+        self.start_page_path = os.path.abspath(os.path.join(manual_dir, "index.html"))
 
-        # Do not build QtWebEngine-Widget under linux
+        # Do not initialize QtWebEngineView under Linux
         if sys.platform.startswith("linux"):
             return
 
-        # --- from here macOS / Windows ---
+        # --- macOS & Windows internal browser window ---
         self.setWindowTitle("OrbVista Help & Manual")
         self.resize(900, 600)
 
@@ -46,40 +37,41 @@ class HelpWindow(QDialog):
         self.browser = QWebEngineView()
         layout.addWidget(self.browser)
 
-        if os.path.exists(self.startseiten_pfad):
-            ziel_url = QUrl.fromLocalFile(self.startseiten_pfad)
-            self.browser.setUrl(ziel_url)
+        if os.path.exists(self.start_page_path):
+            target_url = QUrl.fromLocalFile(self.start_page_path)
+            self.browser.setUrl(target_url)
         else:
             self.browser.setHtml(
-                f"<h1>Manual file not found at:<br>{self.startseiten_pfad}</h1>"
+                f"<h1>Manual file not found at:<br>{self.start_page_path}</h1>"
             )
 
     def show(self):
         if sys.platform.startswith("linux"):
-            if os.path.exists(self.startseiten_pfad):
-                url = Path(self.startseiten_pfad).as_uri()
-                
-                # secure environment for system-browser
+            if os.path.exists(self.start_page_path):
+                url = Path(self.start_page_path).as_uri()
+
+                # Create a clean environment without PySide6 LD_LIBRARY_PATH to prevent KDE/Qt conflicts
                 clean_env = os.environ.copy()
                 clean_env.pop("LD_LIBRARY_PATH", None)
-                
-                # open standard browser vie xdg-open w/o KDE/Qt conflict
+
+                # Open default system browser via xdg-open
                 subprocess.Popen(["xdg-open", url], env=clean_env)
             else:
                 QMessageBox.warning(
                     self.parent(),
                     "Manual not found",
-                    f"Manual file not found at:\n{self.startseiten_pfad}",
+                    f"Manual file not found at:\n{self.start_page_path}",
                 )
             return
 
         super().show()
 
     def raise_(self):
-        # prevents raising of an empty dialog under Linux
+        # Prevent raising an empty, hidden dialog under Linux
         if sys.platform.startswith("linux"):
             return
         super().raise_()
+
 
 class CreditsWindow(QDialog):
     def __init__(self, parent=None):

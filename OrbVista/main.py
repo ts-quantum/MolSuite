@@ -551,10 +551,14 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         )
         self.database_names.append("default")
         self.db_box.addItem("default")
-        # load all .obd files in the modules directory
-        #dir = Path("./modules")
-        dir = Path("./")
-        files = [str(file.resolve()) for file in dir.rglob("*.obd")] #'rglob' = recursive glob
+        # load all .obd files App base directory
+        base_dir = Path(__file__).resolve().parent
+        files = [str(file.resolve()) for file in base_dir.rglob("*.obd")] #'rglob' = recursive glob
+        files = sorted(
+            str(file.resolve())
+            for file in base_dir.rglob("*")
+            if file.is_file() and file.suffix.lower() == ".obd"
+        )
         self.open_frag_db(files)  # Load all .obd files in the modules directory
         # set default database as the current selection in the ComboBox
         self.db_box.setCurrentText("default")

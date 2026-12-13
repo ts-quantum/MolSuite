@@ -1647,7 +1647,7 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
             plotter.open_movie(path, framerate=self.fps, quality=self.qual, macro_block_size=1)
         else:
             qual = self.qual
-            if is_linux and self.qual > 8:
+            if self.qual > 8:
                 qual = 8
                 self.log("⚠️ Quality parameter temporarily reduced to '8' for Linux compatibility", "warning")
 
@@ -1765,8 +1765,6 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
                 plotter.render()
         except Exception as e:
             self.log(f"error: {e}", "error")
-        finally:
-                plotter.mwriter = None
 
         self.progressBar.hide()
         self.cancel_export.hide()

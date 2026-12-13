@@ -8016,7 +8016,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             sys_platform = platform.system()
             is_linux = (sys_platform == "Linux")
 
-            if is_linux:
+            if sys_platform != "Darwin":
                 qual = 8
 
             if sys_platform == "Darwin":
@@ -8123,8 +8123,6 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                 self.lineEdit.setText("✅ MP4 Export completed.")
             except Exception as e:
                 self.lineEdit.setText(f"❌ Error during MP4 Export: {e}")
-            finally:
-                plotter.mwriter = None
 
             self.progressBar.setVisible(False)
             self.abort.setVisible(False)

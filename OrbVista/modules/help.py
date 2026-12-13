@@ -6,10 +6,9 @@ from pathlib import Path
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QMessageBox, QTextEdit
 from PySide6.QtCore import QUrl
 
-# Load WebEngine modules only on macOS and Windows
-if not sys.platform.startswith("linux"):
+# Load WebEngine modules only on macOS
+if sys.platform == "darwin":
     from PySide6.QtWebEngineWidgets import QWebEngineView
-    from PySide6.QtWebEngineCore import QWebEngineSettings
 
 os.environ["QT_LOGGING_RULES"] = "*.warning=false"
 
@@ -23,11 +22,10 @@ class HelpWindow(QDialog):
         manual_dir = os.path.join(current_dir, "manual")
         self.start_page_path = os.path.abspath(os.path.join(manual_dir, "index.html"))
 
-        # Do not initialize QtWebEngineView under Linux
-        if sys.platform.startswith("linux"):
+        # Initialize internal browser window only on macOS
+        if sys.platform != "darwin":
             return
 
-        # --- macOS & Windows internal browser window ---
         self.setWindowTitle("OrbVista Help & Manual")
         self.resize(900, 600)
 
@@ -46,32 +44,32 @@ class HelpWindow(QDialog):
             )
 
     def show(self):
-        if sys.platform.startswith("linux"):
-            if os.path.exists(self.start_page_path):
-                url = Path(self.start_page_path).as_uri()
-
-                # Create a clean environment without PySide6 LD_LIBRARY_PATH to prevent KDE/Qt conflicts
-                clean_env = os.environ.copy()
-                clean_env.pop("LD_LIBRARY_PATH", None)
-
-                # Open default system browser via xdg-open
-                subprocess.Popen(["xdg-open", url], env=clean_env)
-            else:
-                QMessageBox.warning(
-                    self.parent(),
-                    "Manual not found",
-                    f"Manual file not found at:\n{self.start_page_path}",
-                )
+        # macOS uses the internal QWebEngineView dialog
+        if sys.platform == "darwin":
+            super().show()
             return
 
-        super().show()
+        # Windows & Linux open the manual in the default system browser
+        if not os.path.exists(self.start_page_path):
+            QMessageBox.warning(
+                self.parent(),
+                "Manual not found",
+                f"Manual file not found at:\n{self.start_page_path}",
+            )
+            return
+
+        if sys.platform.startswith("win"):
+            os.startfile(self.start_page_path)
+        else:
+            url = Path(self.start_page_path).as_uri()
+            clean_env = os.environ.copy()
+            clean_env.pop("LD_LIBRARY_PATH", None)
+            subprocess.Popen(["xdg-open", url], env=clean_env)
 
     def raise_(self):
-        # Prevent raising an empty, hidden dialog under Linux
-        if sys.platform.startswith("linux"):
-            return
-        super().raise_()
-
+        # Only raise the dialog on macOS where an actual window exists
+        if sys.platform == "darwin":
+            super().raise_()
 
 class CreditsWindow(QDialog):
     def __init__(self, parent=None):

@@ -1643,13 +1643,13 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
         is_linux = (sys_platform == "Linux")
 
         # 3. Start Movie-Writer
+        qual = self.qual
         if sys_platform == "Darwin":
             plotter.open_movie(path, framerate=self.fps, quality=self.qual, macro_block_size=1)
         else:
-            qual = self.qual
             if self.qual > 8:
                 qual = 8
-                self.log("⚠️ Quality parameter temporarily reduced to '8' for Linux compatibility", "warning")
+                self.log("⚠️ Quality parameter temporarily reduced to '8' for cross-platform compatibility", "warning")
 
             # Activate OpenGL context after menu click & render synchronously
             plotter.render_window.MakeCurrent()
@@ -1765,6 +1765,9 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
                 plotter.render()
         except Exception as e:
             self.log(f"error: {e}", "error")
+        finally:
+                # Important: reset mwriter to reactivate make_flicker_free
+                plotter.mwriter = None
 
         self.progressBar.hide()
         self.cancel_export.hide()
